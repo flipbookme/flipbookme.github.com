@@ -47,7 +47,12 @@ jobs:
           sudo apt-get install -y -qq poppler-utils imagemagick fonts-dejavu-core
           python3 -m pip install -q Pillow
 
-      - name: Run convert_flipbook.py
+      - name: Configure git for live progress updates
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run convert_flipbook.py with periodic magazin-progress.json sync
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -55,23 +60,55 @@ jobs:
           FORMAT: ${{ inputs.format || 'auto' }}
           CUSTOM_TITLE: ${{ inputs.title }}
         run: |
+          set -o pipefail
+
+          sync_progress() {
+            if [ ! -f "magazin-progress.json" ]; then
+              return 0
+            fi
+            git add magazin-progress.json
+            if git diff --staged --quiet; then
+              git reset HEAD -- magazin-progress.json >/dev/null 2>&1 || true
+              return 0
+            fi
+            git commit -m "Update magazin-progress.json" >/dev/null 2>&1 || return 0
+            git fetch origin main >/dev/null 2>&1 || true
+            if ! git rebase origin/main >/dev/null 2>&1; then
+              git checkout --ours -- magazin-progress.json >/dev/null 2>&1 || true
+              git add magazin-progress.json >/dev/null 2>&1 || true
+              git rebase --continue >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
+            fi
+            git push origin main >/dev/null 2>&1 || true
+          }
+
           python3 -u convert_flipbook.py \
             --url "$SOURCE_URL" \
             --format "$FORMAT" \
             --title "$CUSTOM_TITLE" \
             --repo "$GITHUB_REPOSITORY" \
-            --catalog "magazines.json"
+            --catalog "magazines.json" \
+            --progress "magazin-progress.json" &
+          PY_PID=$!
 
-      - name: Commit updated magazines.json and flipbookfavs
+          while kill -0 "$PY_PID" 2>/dev/null; do
+            sleep 30
+            sync_progress || true
+          done
+
+          wait "$PY_PID"
+          EXIT_CODE=$?
+          sync_progress || true
+          exit "$EXIT_CODE"
+
+      - name: Commit updated magazines.json, flipbookfavs, and magazin-progress.json
+        if: always()
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add magazines.json flipbookfavs/
+          git add magazines.json flipbookfavs/ magazin-progress.json 2>/dev/null || git add magazines.json magazin-progress.json 2>/dev/null || true
           if ! git diff --staged --quiet; then
-            git commit -m "Update magazines.json and flipbookfavs"
+            git commit -m "Update magazines.json, flipbookfavs, and magazin-progress.json"
             git fetch origin main
-            git rebase origin/main || (git checkout --ours -- magazines.json flipbookfavs/ && git add magazines.json flipbookfavs/ && git rebase --continue)
+            git rebase origin/main || (git checkout --ours -- magazines.json flipbookfavs/ magazin-progress.json && git add magazines.json flipbookfavs/ magazin-progress.json && git rebase --continue)
             git push origin main
           else
-            echo "No changes to commit."
+            echo "No catalog, favicon, or progress changes to commit."
           fi
