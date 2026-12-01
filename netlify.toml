@@ -1,0 +1,34 @@
+[build]
+  publish = "."
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/api/dispatch"
+  to = "/.netlify/functions/dispatch-flipbook"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/upload"
+  to = "/upload.html"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/upload/*"
+  to = "/upload.html"
+  status = 200
+  force = true
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/upload.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
