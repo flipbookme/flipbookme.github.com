@@ -132,20 +132,74 @@
         }
         .btn-secondary:hover { background: rgba(255,255,255,0.2); }
 
-        /* Summary Strip */
+        /* Filter Switches Strip */
         .summary-bar {
             display: flex;
-            gap: 12px;
+            gap: 10px;
             flex-wrap: wrap;
+            align-items: center;
             margin-bottom: 20px;
             font-size: 13px;
             color: #cbd5e1;
         }
-        .pill {
-            padding: 6px 12px;
+        .filter-switch {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 14px;
             border-radius: 999px;
             background: rgba(0,0,0,0.35);
-            border: 1px solid rgba(255,255,255,0.1);
+            border: 1px solid rgba(255,255,255,0.12);
+            color: #94a3b8;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            user-select: none;
+        }
+        .filter-switch:hover {
+            border-color: rgba(165, 180, 252, 0.45);
+            color: #e2e8f0;
+        }
+        .filter-switch .switch-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #64748b;
+        }
+        .filter-switch.is-on[data-filter="in_progress"] {
+            background: rgba(102, 126, 234, 0.24);
+            border-color: rgba(129, 140, 248, 0.65);
+            color: #e0e7ff;
+        }
+        .filter-switch.is-on[data-filter="in_progress"] .switch-dot {
+            background: #818cf8;
+            box-shadow: 0 0 8px rgba(129, 140, 248, 0.8);
+        }
+        .filter-switch.is-on[data-filter="completed"] {
+            background: rgba(16, 185, 129, 0.22);
+            border-color: rgba(52, 211, 153, 0.65);
+            color: #d1fae5;
+        }
+        .filter-switch.is-on[data-filter="completed"] .switch-dot {
+            background: #34d399;
+            box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+        }
+        .filter-switch.is-on[data-filter="failed"] {
+            background: rgba(239, 68, 68, 0.22);
+            border-color: rgba(248, 113, 113, 0.65);
+            color: #fee2e2;
+        }
+        .filter-switch.is-on[data-filter="failed"] .switch-dot {
+            background: #f87171;
+            box-shadow: 0 0 8px rgba(248, 113, 113, 0.8);
+        }
+        .pill {
+            padding: 7px 12px;
+            border-radius: 999px;
+            background: rgba(0,0,0,0.25);
+            border: 1px solid rgba(255,255,255,0.08);
+            color: #94a3b8;
         }
 
         /* Job Cards */
@@ -258,6 +312,7 @@
             border-color: rgba(102, 126, 234, 0.35);
         }
         .empty-state {
+            grid-column: 1 / -1;
             text-align: center;
             padding: 50px 20px;
             color: #94a3b8;
@@ -306,9 +361,18 @@
             </div>
 
             <div class="summary-bar" id="summaryBar">
-                <span class="pill" id="activeCountPill">Active: 0</span>
-                <span class="pill" id="completedCountPill">Completed: 0</span>
-                <span class="pill" id="failedCountPill">Failed: 0</span>
+                <button type="button" class="filter-switch is-on" data-filter="in_progress" id="switchActive" aria-pressed="true">
+                    <span class="switch-dot"></span>
+                    <span id="activeCountLabel">Active: 0</span>
+                </button>
+                <button type="button" class="filter-switch" data-filter="completed" id="switchCompleted" aria-pressed="false">
+                    <span class="switch-dot"></span>
+                    <span id="completedCountLabel">Completed: 0</span>
+                </button>
+                <button type="button" class="filter-switch" data-filter="failed" id="switchFailed" aria-pressed="false">
+                    <span class="switch-dot"></span>
+                    <span id="failedCountLabel">Failed: 0</span>
+                </button>
                 <span class="pill" id="lastSyncPill">Last synced: —</span>
             </div>
 
@@ -331,6 +395,14 @@
         const PROGRESS_DIR_RAW_BASE = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/progress';
         const LEGACY_PROGRESS_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazin-progress.json';
         const TRACKED_JOBS_STORAGE_KEY = 'flipbook_tracked_jobs_v1';
+
+        // By default, only Active is ON; Completed and Failed are OFF until toggled
+        const filterSwitches = {
+            in_progress: true,
+            completed: false,
+            failed: false
+        };
+        let latestMergedJobs = [];
 
         function escapeHtml(text) {
             const div = document.createElement('div');
@@ -362,7 +434,6 @@
             if (/^[a-f0-9]{32}$/i.test(trimmed)) {
                 return trimmed.toLowerCase();
             }
-            // Pure JS MD5 for URLs matching convert_flipbook.py hashlib.md5(url.encode('utf-8')).hexdigest()
             return md5Hex(trimmed);
         }
 
@@ -538,6 +609,78 @@
             return dt.toLocaleTimeString();
         }
 
+        function syncSwitchUI() {
+            document.querySelectorAll('.filter-switch').forEach(btn => {
+                const key = btn.getAttribute('data-filter');
+                const isOn = Boolean(filterSwitches[key]);
+                btn.classList.toggle('is-on', isOn);
+                btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+            });
+        }
+
+        function renderFilteredJobs() {
+            syncSwitchUI();
+            const grid = document.getElementById('jobsGrid');
+            const visibleJobs = latestMergedJobs.filter(job => Boolean(filterSwitches[job.status]));
+
+            if (!visibleJobs.length) {
+                const enabledLabels = Object.entries(filterSwitches)
+                    .filter(([, on]) => on)
+                    .map(([k]) => (k === 'in_progress' ? 'Active' : k.charAt(0).toUpperCase() + k.slice(1)));
+                const modeHint = enabledLabels.length
+                    ? `No ${enabledLabels.join(' or ')} conversions right now.`
+                    : 'All status switches are off. Toggle Active, Completed, or Failed above to view jobs.';
+                grid.innerHTML = `<div class="empty-state">${escapeHtml(modeHint)}</div>`;
+                return;
+            }
+
+            grid.innerHTML = visibleJobs.map(job => {
+                const badgeClass = job.status === 'completed'
+                    ? 'status-completed'
+                    : (job.status === 'failed' ? 'status-failed' : 'status-in_progress');
+                const badgeText = job.status === 'completed'
+                    ? '✅ Completed'
+                    : (job.status === 'failed' ? '❌ Failed' : `⏳ ${job.percent}%`);
+                const fillClass = job.status === 'completed'
+                    ? 'progress-fill done'
+                    : (job.status === 'failed' ? 'progress-fill fail' : 'progress-fill');
+
+                const pageDetail = job.total_pages
+                    ? `Pages: ${job.current_page || 0}/${job.total_pages}`
+                    : `Stage: ${job.stage}`;
+
+                const actions = [];
+                if (job.html_url) {
+                    actions.push(`<a href="${escapeHtml(job.html_url)}" class="action-link" target="_blank" rel="noopener noreferrer">📖 Open</a>`);
+                }
+                if (job.zip_url) {
+                    actions.push(`<a href="${escapeHtml(job.zip_url)}" class="action-link secondary" target="_blank" rel="noopener noreferrer">📦 ZIP</a>`);
+                }
+                if (job.source_url) {
+                    actions.push(`<a href="${escapeHtml(job.source_url)}" class="action-link secondary" target="_blank" rel="noopener noreferrer">📄 Source</a>`);
+                }
+
+                return `
+                    <div class="job-card">
+                        <div class="job-top">
+                            <div class="job-title">${escapeHtml(job.title)}</div>
+                            <span class="status-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+                        </div>
+                        <div class="progress-bar">
+                            <div class="${fillClass}" style="width: ${job.percent}%;"></div>
+                        </div>
+                        <div class="job-msg">${escapeHtml(job.message)} (${job.percent}%)</div>
+                        <div class="job-meta">
+                            <span>${escapeHtml(pageDetail)}</span>
+                            <span>Updated: ${escapeHtml(formatRelativeTime(job.updated_at))}</span>
+                        </div>
+                        <div class="job-id">ID: ${escapeHtml(job.id)}</div>
+                        ${actions.length ? `<div class="job-actions">${actions.join('')}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
         async function refreshJobs() {
             const tracked = getTrackedJobs();
             const legacyMap = await fetchLegacyProgressMap();
@@ -597,66 +740,18 @@
                 return tb - ta;
             });
 
+            latestMergedJobs = merged;
+
             const activeCount = merged.filter(j => j.status === 'in_progress').length;
             const completedCount = merged.filter(j => j.status === 'completed').length;
             const failedCount = merged.filter(j => j.status === 'failed').length;
 
-            document.getElementById('activeCountPill').textContent = `Active: ${activeCount}`;
-            document.getElementById('completedCountPill').textContent = `Completed: ${completedCount}`;
-            document.getElementById('failedCountPill').textContent = `Failed: ${failedCount}`;
+            document.getElementById('activeCountLabel').textContent = `Active: ${activeCount}`;
+            document.getElementById('completedCountLabel').textContent = `Completed: ${completedCount}`;
+            document.getElementById('failedCountLabel').textContent = `Failed: ${failedCount}`;
             document.getElementById('lastSyncPill').textContent = `Last synced: ${new Date().toLocaleTimeString()}`;
 
-            const grid = document.getElementById('jobsGrid');
-            if (!merged.length) {
-                grid.innerHTML = '<div class="empty-state">No conversions tracked yet. Start one on the Convert page or paste a Job ID / URL above.</div>';
-                return;
-            }
-
-            grid.innerHTML = merged.map(job => {
-                const badgeClass = job.status === 'completed'
-                    ? 'status-completed'
-                    : (job.status === 'failed' ? 'status-failed' : 'status-in_progress');
-                const badgeText = job.status === 'completed'
-                    ? '✅ Completed'
-                    : (job.status === 'failed' ? '❌ Failed' : `⏳ ${job.percent}%`);
-                const fillClass = job.status === 'completed'
-                    ? 'progress-fill done'
-                    : (job.status === 'failed' ? 'progress-fill fail' : 'progress-fill');
-
-                const pageDetail = job.total_pages
-                    ? `Pages: ${job.current_page || 0}/${job.total_pages}`
-                    : `Stage: ${job.stage}`;
-
-                const actions = [];
-                if (job.html_url) {
-                    actions.push(`<a href="${escapeHtml(job.html_url)}" class="action-link" target="_blank" rel="noopener noreferrer">📖 Open</a>`);
-                }
-                if (job.zip_url) {
-                    actions.push(`<a href="${escapeHtml(job.zip_url)}" class="action-link secondary" target="_blank" rel="noopener noreferrer">📦 ZIP</a>`);
-                }
-                if (job.source_url) {
-                    actions.push(`<a href="${escapeHtml(job.source_url)}" class="action-link secondary" target="_blank" rel="noopener noreferrer">📄 Source</a>`);
-                }
-
-                return `
-                    <div class="job-card">
-                        <div class="job-top">
-                            <div class="job-title">${escapeHtml(job.title)}</div>
-                            <span class="status-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
-                        </div>
-                        <div class="progress-bar">
-                            <div class="${fillClass}" style="width: ${job.percent}%;"></div>
-                        </div>
-                        <div class="job-msg">${escapeHtml(job.message)} (${job.percent}%)</div>
-                        <div class="job-meta">
-                            <span>${escapeHtml(pageDetail)}</span>
-                            <span>Updated: ${escapeHtml(formatRelativeTime(job.updated_at))}</span>
-                        </div>
-                        <div class="job-id">ID: ${escapeHtml(job.id)}</div>
-                        ${actions.length ? `<div class="job-actions">${actions.join('')}</div>` : ''}
-                    </div>
-                `;
-            }).join('');
+            renderFilteredJobs();
         }
 
         async function handleWatchJob() {
@@ -678,6 +773,7 @@
                 updated_at: new Date().toISOString()
             });
             setTrackedJobs(current);
+            filterSwitches.in_progress = true;
             inputEl.value = '';
             refreshJobs();
         }
@@ -687,6 +783,16 @@
             setTrackedJobs(remaining);
             refreshJobs();
         }
+
+        document.querySelectorAll('.filter-switch').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const key = btn.getAttribute('data-filter');
+                if (Object.prototype.hasOwnProperty.call(filterSwitches, key)) {
+                    filterSwitches[key] = !filterSwitches[key];
+                    renderFilteredJobs();
+                }
+            });
+        });
 
         document.getElementById('refreshBtn').addEventListener('click', refreshJobs);
         document.getElementById('watchBtn').addEventListener('click', handleWatchJob);
