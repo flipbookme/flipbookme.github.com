@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Convert a public PDF or CBZ URL into a flipbook using the original Turn.js +
-ribbon slider flipbook template, upload the ZIP to a GitHub Release, and update
-the catalog JSON.
+ribbon slider flipbook template, generate square favicon + OG meta image into
+flipbookfavs/, upload the ZIP to a GitHub Release, and update the catalog JSON.
 """
 
 import argparse
@@ -22,6 +22,11 @@ from urllib.parse import unquote, urlparse
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 DEFAULT_PLACEHOLDER_COVER = "https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/123x180.png"
+DEFAULT_ICON_SVG = (
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E"
+    "%3Crect width='100' height='100' fill='%23667eea'/%3E"
+    "%3Ctext x='50' y='70' text-anchor='middle' fill='white' font-size='60'%3E📖%3C/text%3E%3C/svg%3E"
+)
 
 
 def sanitize_pdf_name(raw: str) -> str:
@@ -147,32 +152,130 @@ def extract_cbz_to_pages(cbz_path: Path, out_dir: Path, pdf_name: str) -> int:
             dest_png = out_dir / f"{pdf_name}_page_{idx}.png"
             if src_img.suffix.lower() == ".png":
                 shutil.copyfile(src_img, dest_png)
-            elif shutil.which("pdftoppm") or shutil.which("convert"):
-                if shutil.which("convert"):
-                    subprocess.run(["convert", str(src_img), str(dest_png)], check=True)
-                else:
-                    shutil.copyfile(src_img, dest_png)
+            elif shutil.which("convert"):
+                subprocess.run(["convert", str(src_img), str(dest_png)], check=True)
             else:
                 shutil.copyfile(src_img, dest_png)
 
         return len(image_files)
 
 
-def generate_flipbook_html(title: str, page_count: int, thumbnail_url: str, cache_key: str, domain: str) -> str:
-    """Exact original flipbook HTML template from generateFlipbookHTML."""
-    safe_title = title.replace("'", "\\'").replace('"', '\\"')
-    icon_url = (
-        thumbnail_url
-        or "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23667eea'/%3E%3Ctext x='50' y='70' text-anchor='middle' fill='white' font-size='60'%3E📖%3C/text%3E%3C/svg%3E"
-    )
-    page_count_num = page_count or 0
+def create_square_favicon(first_page_png: Path, favs_dir: Path, cache_key: str, size: int = 512) -> str | None:
+    """Generate a square favicon/cover thumbnail from page 1 into flipbookfavs/{cache_key}.png."""
+    if not first_page_png.exists():
+        return None
+    favs_dir.mkdir(parents=True, exist_ok=True)
+    out_file = favs_dir / f"{cache_key}.png"
 
-    og_image_base = f"https://{domain}" if domain else ""
-    og_image_weserv = (
-        f"{og_image_base}/weserv/?url={og_image_base}/api/og/{cache_key}&w=1200&h=630"
-        if og_image_base
-        else icon_url
-    )
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(first_page_png) as im:
+            squared = ImageOps.fit(im.convert("RGBA"), (size, size), method=Image.Resampling.LANCZOS)
+            squared.save(out_file, format="PNG", optimize=True)
+        return str(out_file.as_posix())
+    except Exception:
+        if shutil.which("convert"):
+            subprocess.run(
+                [
+                    "convert",
+                    str(first_page_png),
+                    "-resize",
+                    f"{size}x{size}^",
+                    "-gravity",
+                    "center",
+                    "-extent",
+                    f"{size}x{size}",
+                    str(out_file),
+                ],
+                check=True,
+            )
+            return str(out_file.as_posix())
+        shutil.copyfile(first_page_png, out_file)
+        return str(out_file.as_posix())
+
+
+def create_meta_og_image(
+    first_page_png: Path,
+    favs_dir: Path,
+    cache_key: str,
+    display_title: str,
+    page_count: int,
+) -> str | None:
+    """Generate 1200x630 OG card (blurred bg + clear page 1 + title + page count) into flipbookfavs/{cache_key}_og.png."""
+    if not first_page_png.exists():
+        return None
+    favs_dir.mkdir(parents=True, exist_ok=True)
+    out_file = favs_dir / f"{cache_key}_og.png"
+
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+        width, height = 1200, 630
+
+        with Image.open(first_page_png) as raw_page:
+            page_rgba = raw_page.convert("RGBA")
+
+        # Enlarged + blurred background matching OG card aesthetic
+        bg = ImageOps.fit(page_rgba, (int(width * 1.2), int(height * 1.2)), method=Image.Resampling.LANCZOS)
+        bg = bg.filter(ImageFilter.GaussianBlur(radius=20))
+        canvas = Image.new("RGBA", (width, height), (26, 26, 46, 255))
+        canvas.paste(bg, ((width - bg.width) // 2, (height - bg.height) // 2))
+
+        # Dark overlay for contrast/readability
+        overlay = Image.new("RGBA", (width, height), (0, 0, 0, 128))
+        canvas = Image.alpha_composite(canvas, overlay)
+
+        # Clear centered page 1 preview
+        max_img_w = int(width * 0.70)
+        max_img_h = int(height * 0.62)
+        scale = min(max_img_w / max(1, page_rgba.width), max_img_h / max(1, page_rgba.height))
+        img_w = max(1, int(page_rgba.width * scale))
+        img_h = max(1, int(page_rgba.height * scale))
+        clear_page = page_rgba.resize((img_w, img_h), Image.Resampling.LANCZOS)
+
+        img_x = (width - img_w) // 2
+        img_y = 28 + (max_img_h - img_h) // 2
+        canvas.paste(clear_page, (img_x, img_y), clear_page)
+
+        draw = ImageDraw.Draw(canvas)
+        font_title = ImageFont.load_default(size=28) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
+        font_meta = ImageFont.load_default(size=18) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
+
+        short_title = (display_title or "Flipbook")[:60]
+        meta_text = f"{page_count} pages   |   Flipbook"
+
+        title_bbox = draw.textbbox((0, 0), short_title, font=font_title)
+        title_w = title_bbox[2] - title_bbox[0]
+        title_y = min(height - 62, img_y + img_h + 14)
+        draw.text(((width - title_w) // 2, title_y), short_title, fill=(255, 255, 255, 255), font=font_title)
+
+        meta_bbox = draw.textbbox((0, 0), meta_text, font=font_meta)
+        meta_w = meta_bbox[2] - meta_bbox[0]
+        meta_y = min(height - 30, title_y + (title_bbox[3] - title_bbox[1]) + 8)
+        draw.text(((width - meta_w) // 2, meta_y), meta_text, fill=(221, 221, 221, 255), font=font_meta)
+
+        canvas.convert("RGB").save(out_file, format="PNG", optimize=True)
+        return str(out_file.as_posix())
+    except Exception as exc:
+        print(f"OG meta image generation skipped ({exc})", flush=True)
+        return None
+
+
+def generate_flipbook_html(
+    title: str,
+    page_count: int,
+    thumbnail_url: str,
+    og_image_url: str,
+    cache_key: str,
+    domain: str,
+) -> str:
+    """Exact original flipbook HTML template from generateFlipbookHTML, wired with favicon & OG image URLs."""
+    safe_title = title.replace("'", "\\'").replace('"', '\\"')
+    icon_url = thumbnail_url or DEFAULT_ICON_SVG
+    page_count_num = page_count or 0
+    og_img = og_image_url or icon_url
+    og_url = f"https://{domain}/output/flipbook_{cache_key}/{safe_title}_flipbook.html" if domain else ""
 
     return (
         "<!DOCTYPE html>\n"
@@ -192,14 +295,12 @@ def generate_flipbook_html(title: str, page_count: int, thumbnail_url: str, cach
         '    <meta property="og:description" content="Interactive flipbook magazine with '
         + str(page_count_num)
         + ' pages. Read online with realistic page-turning effects.">\n'
-        '    <meta property="og:image" content="' + og_image_weserv + '">\n'
+        '    <meta property="og:image" content="' + og_img + '">\n'
         '    <meta property="og:image:width" content="1200">\n'
         '    <meta property="og:image:height" content="630">\n'
         '    <meta property="og:image:alt" content="' + safe_title + ' flipbook cover">\n'
         '    <meta property="og:type" content="website">\n'
-        '    <meta property="og:url" content="'
-        + (f"https://{domain}/output/flipbook_{cache_key}/{safe_title}_flipbook.html" if domain else "")
-        + '">\n'
+        '    <meta property="og:url" content="' + og_url + '">\n'
         '    <meta property="og:site_name" content="PDF to FlipBook">\n'
         "    \n"
         "    <!-- Twitter Card -->\n"
@@ -208,7 +309,7 @@ def generate_flipbook_html(title: str, page_count: int, thumbnail_url: str, cach
         '    <meta name="twitter:description" content="Interactive flipbook magazine with '
         + str(page_count_num)
         + ' pages">\n'
-        '    <meta name="twitter:image" content="' + og_image_weserv + '">\n'
+        '    <meta name="twitter:image" content="' + og_img + '">\n'
         '    <meta name="twitter:image:alt" content="' + safe_title + ' flipbook preview">\n'
         "    \n"
         "    <!-- Additional OG tags for better sharing -->\n"
@@ -741,6 +842,7 @@ def generate_flipbook_html(title: str, page_count: int, thumbnail_url: str, cach
         "                const containerHeight = container.offsetHeight;\n"
         "                const notchSpacing = containerHeight / (notchCount - 1);\n"
         "                const centerX = container.offsetWidth / 2;\n"
+        "                const centerY = containerHeight / 2;\n"
         "                const centerIndex = Math.floor(notchCount / 2);\n"
         "                for (let i = 0; i < notchCount; i++) {\n"
         "                    const notch = document.createElement('div');\n"
@@ -921,6 +1023,7 @@ def main() -> int:
     parser.add_argument("--title", default="", help="Optional display title")
     parser.add_argument("--format", default="auto", choices=["auto", "pdf", "cbz"], help="Source format")
     parser.add_argument("--domain", default=os.environ.get("DOMAIN_NAME", ""), help="Optional domain for OG tags")
+    parser.add_argument("--favs-dir", default="flipbookfavs", help="Directory to save square favicon & OG meta images")
     parser.add_argument("--catalog", default="magazines.json", help="Path to catalog JSON file")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="owner/repo for GitHub Releases")
     parser.add_argument("--skip-release", action="store_true", help="Build ZIP locally without calling gh release")
@@ -935,6 +1038,7 @@ def main() -> int:
     pdf_name = sanitize_pdf_name(display_title)
     slug = make_slug(pdf_name)
     cache_key = hashlib.md5(source_url.encode("utf-8")).hexdigest()
+    favs_dir = Path(args.favs_dir)
 
     with tempfile.TemporaryDirectory() as tmp_root_str:
         tmp_root = Path(tmp_root_str)
@@ -955,14 +1059,18 @@ def main() -> int:
         print(f"Rendered/extracted {page_count} page(s)", flush=True)
 
         first_page_png = flipbook_dir / f"{pdf_name}_page_1.png"
-        cover_url = DEFAULT_PLACEHOLDER_COVER
-        if args.repo and first_page_png.exists():
-            cover_url = f"https://raw.githubusercontent.com/{args.repo}/refs/heads/main/flipbooks/{slug}/{pdf_name}_page_1.png"
+        favicon_rel = create_square_favicon(first_page_png, favs_dir, cache_key, size=512)
+        og_rel = create_meta_og_image(first_page_png, favs_dir, cache_key, display_title, page_count)
+
+        repo_prefix = f"https://raw.githubusercontent.com/{args.repo}/refs/heads/main" if args.repo else ""
+        cover_url = f"{repo_prefix}/{favicon_rel}" if (repo_prefix and favicon_rel) else DEFAULT_PLACEHOLDER_COVER
+        og_image_url = f"{repo_prefix}/{og_rel}" if (repo_prefix and og_rel) else cover_url
 
         html_content = generate_flipbook_html(
             title=pdf_name,
             page_count=page_count,
             thumbnail_url=cover_url,
+            og_image_url=og_image_url,
             cache_key=cache_key,
             domain=args.domain.strip(),
         )
@@ -1005,6 +1113,7 @@ def main() -> int:
             "html_url": f"flipbooks/{slug}/{pdf_name}_flipbook.html",
             "zip_url": zip_url,
             "cover_url": cover_url,
+            "og_image_url": og_image_url,
             "release_tag": tag,
             "source": "url",
             "source_url": source_url,
