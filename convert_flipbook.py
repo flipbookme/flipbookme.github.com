@@ -199,6 +199,36 @@ def create_square_favicon(first_page_png: Path, favs_dir: Path, cache_key: str, 
         return str(out_file.as_posix())
 
 
+def _load_ui_font(size: int, bold: bool = False):
+    from PIL import ImageFont
+
+    candidates = (
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        ]
+        if bold
+        else [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+        ]
+    )
+
+    for font_path in candidates:
+        if os.path.exists(font_path):
+            try:
+                return ImageFont.truetype(font_path, size=size)
+            except Exception:
+                pass
+
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
 def create_meta_og_image(
     first_page_png: Path,
     favs_dir: Path,
@@ -213,27 +243,34 @@ def create_meta_og_image(
     out_file = favs_dir / f"{cache_key}_og.png"
 
     try:
-        from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+        from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
         width, height = 1200, 630
 
         with Image.open(first_page_png) as raw_page:
             page_rgba = raw_page.convert("RGBA")
 
-        # Enlarged + blurred background matching OG card aesthetic
-        bg = ImageOps.fit(page_rgba, (int(width * 1.2), int(height * 1.2)), method=Image.Resampling.LANCZOS)
+        # 1. Enlarged + blurred background
+        bg = ImageOps.fit(
+            page_rgba,
+            (int(width * 1.2), int(height * 1.2)),
+            method=Image.Resampling.LANCZOS,
+        )
         bg = bg.filter(ImageFilter.GaussianBlur(radius=20))
         canvas = Image.new("RGBA", (width, height), (26, 26, 46, 255))
         canvas.paste(bg, ((width - bg.width) // 2, (height - bg.height) // 2))
 
-        # Dark overlay for contrast/readability
+        # 2. Dark overlay for contrast/readability
         overlay = Image.new("RGBA", (width, height), (0, 0, 0, 128))
         canvas = Image.alpha_composite(canvas, overlay)
 
-        # Clear centered page 1 preview
+        # 3. Clear centered page 1 preview
         max_img_w = int(width * 0.70)
         max_img_h = int(height * 0.62)
-        scale = min(max_img_w / max(1, page_rgba.width), max_img_h / max(1, page_rgba.height))
+        scale = min(
+            max_img_w / max(1, page_rgba.width),
+            max_img_h / max(1, page_rgba.height),
+        )
         img_w = max(1, int(page_rgba.width * scale))
         img_h = max(1, int(page_rgba.height * scale))
         clear_page = page_rgba.resize((img_w, img_h), Image.Resampling.LANCZOS)
@@ -242,29 +279,26 @@ def create_meta_og_image(
         img_y = 28 + (max_img_h - img_h) // 2
         canvas.paste(clear_page, (img_x, img_y), clear_page)
 
+        # 4. Title & page count text below cover
         draw = ImageDraw.Draw(canvas)
-        font_title = ImageFont.load_default(size=28) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
-        font_meta = ImageFont.load_default(size=18) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
+        font_title = _load_ui_font(28, bold=True)
+        font_meta = _load_ui_font(18, bold=False)
 
         short_title = (display_title or "Flipbook")[:60]
         meta_text = f"{page_count} pages   |   Flipbook"
 
-        title_bbox = draw.textbbox((0, 0), short_title, font=font_title)
-        title_w = title_bbox[2] - title_bbox[0]
-        title_y = min(height - 62, img_y + img_h + 14)
-        draw.text(((width - title_w) // 2, title_y), short_title, fill=(255, 255, 255, 255), font=font_title)
+        title_y = min(height - 64, img_y + img_h + 14)
+        draw.text((width // 2, title_y), short_title, fill=(255, 255, 255, 255), font=font_title, anchor="mt")
 
-        meta_bbox = draw.textbbox((0, 0), meta_text, font=font_meta)
-        meta_w = meta_bbox[2] - meta_bbox[0]
-        meta_y = min(height - 30, title_y + (title_bbox[3] - title_bbox[1]) + 8)
-        draw.text(((width - meta_w) // 2, meta_y), meta_text, fill=(221, 221, 221, 255), font=font_meta)
+        title_bbox = draw.textbbox((width // 2, title_y), short_title, font=font_title, anchor="mt")
+        meta_y = min(height - 32, title_bbox[3] + 8)
+        draw.text((width // 2, meta_y), meta_text, fill=(221, 221, 221, 255), font=font_meta, anchor="mt")
 
         canvas.convert("RGB").save(out_file, format="PNG", optimize=True)
         return str(out_file.as_posix())
     except Exception as exc:
         print(f"OG meta image generation skipped ({exc})", flush=True)
         return None
-
 
 def generate_flipbook_html(
     title: str,
