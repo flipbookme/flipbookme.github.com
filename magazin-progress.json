@@ -1,0 +1,16 @@
+{
+  "3168cf6d363b07ae1fd4e3f01150a4ae": {
+    "id": "3168cf6d363b07ae1fd4e3f01150a4ae",
+    "title": "Computer_Shopper_August_1999",
+    "display_title": "Computer Shopper August 1999",
+    "source_url": "https://archive.org/download/Computer-Shopper-August-1999/Computer%20Shopper%20August%201999.pdf",
+    "format": "pdf",
+    "stage": "rendering",
+    "status": "in_progress",
+    "message": "Rendering page 3 of 418",
+    "percent": 12,
+    "current_page": 3,
+    "total_pages": 418,
+    "updated_at": "2026-12-01T11:53:37.812192+00:00"
+  }
+}
