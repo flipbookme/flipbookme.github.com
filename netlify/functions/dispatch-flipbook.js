@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+
 const DEFAULT_OWNER = 'igiteam';
 const DEFAULT_REPO = 'pdftoflipbook';
 const DEFAULT_WORKFLOW = 'convert-pdf.yml';
@@ -15,6 +17,10 @@ function isValidHttpUrl(raw) {
 function normalizeFormat(raw) {
   const val = String(raw || 'auto').trim().toLowerCase();
   return val === 'pdf' || val === 'cbz' ? val : 'auto';
+}
+
+function computeCacheKey(sourceUrl) {
+  return crypto.createHash('md5').update(String(sourceUrl), 'utf8').digest('hex');
 }
 
 function jsonResponse(statusCode, payload) {
@@ -73,6 +79,7 @@ exports.handler = async (event) => {
   const repo = (process.env.GH_REPO || DEFAULT_REPO).trim();
   const workflowFile = (process.env.GH_WORKFLOW_FILE || DEFAULT_WORKFLOW).trim();
   const ref = (process.env.GH_REF || DEFAULT_REF).trim();
+  const id = computeCacheKey(sourceUrl);
 
   const dispatchUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${encodeURIComponent(workflowFile)}/dispatches`;
 
@@ -98,12 +105,16 @@ exports.handler = async (event) => {
     if (ghRes.status === 204 || ghRes.ok) {
       return jsonResponse(202, {
         success: true,
+        id,
         message: 'GitHub Actions workflow dispatched.',
         workflow: workflowFile,
         ref,
+        source_url: sourceUrl,
         pdf_url: sourceUrl,
         format,
-        title: title || null
+        title: title || null,
+        progress_url: `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/refs/heads/${encodeURIComponent(ref)}/magazin-progress.json`,
+        catalog_url: `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/refs/heads/${encodeURIComponent(ref)}/magazines.json`
       });
     }
 
