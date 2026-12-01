@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <link rel="icon" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" type="image/png">
+    <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="180x180">
+    <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="192x192">
+    <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="512x512">
+    <title>In-Progress Conversions - PDF &amp; CBZ to FlipBook</title>
+    <style>
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            color: #e0e0e0;
+            min-height: 100vh;
+        }
+        .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+
+        /* Top Nav */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 20px;
+            padding: 14px 20px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 16px;
+            border: 1px solid rgba(255,255,255,0.08);
+            flex-wrap: wrap;
+        }
+        .topbar-title {
+            font-size: 20px;
+            font-weight: 700;
+            color: #fff;
+        }
+        .nav-links {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .nav-link {
+            color: #a5b4fc;
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 600;
+            padding: 8px 14px;
+            border-radius: 10px;
+            background: rgba(102, 126, 234, 0.16);
+            border: 1px solid rgba(102, 126, 234, 0.35);
+        }
+        .nav-link:hover {
+            background: rgba(102, 126, 234, 0.28);
+            color: #fff;
+        }
+
+        /* Main Card */
+        .card {
+            background: rgba(30, 30, 50, 0.9);
+            backdrop-filter: blur(10px);
+            border-radius: 24px;
+            padding: 30px;
+            margin-bottom: 30px;
+            border: 1px solid rgba(255,255,255,0.1);
+            box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+        }
+        .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        .card h2 {
+            font-size: 24px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        /* Lookup Bar */
+        .lookup-row {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+        }
+        .lookup-input {
+            flex: 1;
+            min-width: 240px;
+            padding: 12px 16px;
+            border-radius: 12px;
+            border: 1px solid rgba(255,255,255,0.2);
+            background: rgba(0,0,0,0.3);
+            color: #fff;
+            font-size: 14px;
+        }
+        .lookup-input:focus {
+            outline: none;
+            border-color: #667eea;
+            background: rgba(0,0,0,0.5);
+        }
+        .btn {
+            padding: 10px 20px;
+            border-radius: 12px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            border: none;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            text-decoration: none;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: #fff;
+        }
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 8px 18px rgba(102,126,234,0.3);
+        }
+        .btn-secondary {
+            background: rgba(255,255,255,0.1);
+            color: #e0e0e0;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        .btn-secondary:hover { background: rgba(255,255,255,0.2); }
+
+        /* Summary Strip */
+        .summary-bar {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+            font-size: 13px;
+            color: #cbd5e1;
+        }
+        .pill {
+            padding: 6px 12px;
+            border-radius: 999px;
+            background: rgba(0,0,0,0.35);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        /* Job Cards */
+        .jobs-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+            gap: 18px;
+        }
+        .job-card {
+            background: rgba(0,0,0,0.3);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 18px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .job-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .job-title {
+            font-size: 17px;
+            font-weight: 700;
+            color: #fff;
+            word-break: break-word;
+        }
+        .status-badge {
+            font-size: 12px;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+        .status-in_progress {
+            background: rgba(102, 126, 234, 0.22);
+            color: #c7d2fe;
+            border: 1px solid rgba(102, 126, 234, 0.45);
+        }
+        .status-completed {
+            background: rgba(16, 185, 129, 0.2);
+            color: #6ee7b7;
+            border: 1px solid rgba(16, 185, 129, 0.4);
+        }
+        .status-failed {
+            background: rgba(239, 68, 68, 0.2);
+            color: #fca5a5;
+            border: 1px solid rgba(239, 68, 68, 0.4);
+        }
+        .progress-bar {
+            width: 100%;
+            height: 8px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 4px;
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea, #764ba2);
+            border-radius: 4px;
+            transition: width 0.3s ease;
+        }
+        .progress-fill.done {
+            background: #10b981;
+        }
+        .progress-fill.fail {
+            background: #ef4444;
+        }
+        .job-msg {
+            font-size: 13px;
+            color: #e2e8f0;
+            font-weight: 600;
+        }
+        .job-meta {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            font-size: 12px;
+            color: #94a3b8;
+            flex-wrap: wrap;
+        }
+        .job-id {
+            font-family: monospace;
+            font-size: 11px;
+            color: #a5b4fc;
+            word-break: break-all;
+        }
+        .job-actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-top: 4px;
+        }
+        .action-link {
+            font-size: 12px;
+            font-weight: 600;
+            padding: 6px 12px;
+            border-radius: 8px;
+            text-decoration: none;
+            color: #10b981;
+            background: rgba(16, 185, 129, 0.12);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+        }
+        .action-link:hover { background: rgba(16, 185, 129, 0.22); }
+        .action-link.secondary {
+            color: #c7d2fe;
+            background: rgba(102, 126, 234, 0.14);
+            border-color: rgba(102, 126, 234, 0.35);
+        }
+        .empty-state {
+            text-align: center;
+            padding: 50px 20px;
+            color: #94a3b8;
+            background: rgba(0,0,0,0.2);
+            border-radius: 16px;
+        }
+
+        /* Footer */
+        .footer {
+            text-align: center;
+            padding: 30px;
+            color: #888;
+            font-size: 14px;
+            border-top: 1px solid rgba(255,255,255,0.1);
+            margin-top: 30px;
+        }
+        .footer a { color: #667eea; text-decoration: none; }
+        .footer a:hover { text-decoration: underline; }
+
+        @media (max-width: 768px) {
+            .container { padding: 12px; }
+            .jobs-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="topbar">
+            <div class="topbar-title">⏳ In-Progress Conversions</div>
+            <div class="nav-links">
+                <a href="/upload.html" class="nav-link">⬆️ Convert New</a>
+                <a href="/" class="nav-link">← Back to Bookshelf</a>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h2>🔄 Live Conversion Status</h2>
+                <button class="btn btn-secondary" id="refreshBtn">🔁 Refresh Now</button>
+            </div>
+
+            <div class="lookup-row">
+                <input type="text" id="lookupInput" class="lookup-input" placeholder="Watch by Job ID (MD5) or paste a source PDF/CBZ URL...">
+                <button class="btn btn-primary" id="watchBtn">➕ Watch Job</button>
+                <button class="btn btn-secondary" id="clearCompletedBtn">🧹 Clear Completed</button>
+            </div>
+
+            <div class="summary-bar" id="summaryBar">
+                <span class="pill" id="activeCountPill">Active: 0</span>
+                <span class="pill" id="completedCountPill">Completed: 0</span>
+                <span class="pill" id="failedCountPill">Failed: 0</span>
+                <span class="pill" id="lastSyncPill">Last synced: —</span>
+            </div>
+
+            <div class="jobs-grid" id="jobsGrid">
+                <div class="empty-state">Checking progress files...</div>
+            </div>
+        </div>
+
+        <div class="footer">
+            Interactive FlipBook Studio<br>
+            <a href="/">📚 Bookshelf</a> |
+            <a href="/upload.html">⬆️ Convert</a> |
+            <a href="/inprogress.html">⏳ In Progress</a> |
+            <a href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json" target="_blank">📄 Catalog JSON</a>
+        </div>
+    </div>
+
+    <script>
+        const CATALOG_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json';
+        const PROGRESS_DIR_RAW_BASE = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/progress';
+        const LEGACY_PROGRESS_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazin-progress.json';
+        const TRACKED_JOBS_STORAGE_KEY = 'flipbook_tracked_jobs_v1';
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text || '';
+            return div.innerHTML;
+        }
+
+        function getTrackedJobs() {
+            try {
+                const raw = localStorage.getItem(TRACKED_JOBS_STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch {
+                return [];
+            }
+        }
+
+        function setTrackedJobs(jobs) {
+            try {
+                localStorage.setItem(TRACKED_JOBS_STORAGE_KEY, JSON.stringify(jobs.slice(0, 40)));
+            } catch {
+                // Ignore storage errors
+            }
+        }
+
+        async function sha256OrMd5IdFromInput(rawInput) {
+            const trimmed = String(rawInput || '').trim();
+            if (!trimmed) return '';
+            if (/^[a-f0-9]{32}$/i.test(trimmed)) {
+                return trimmed.toLowerCase();
+            }
+            // Pure JS MD5 for URLs matching convert_flipbook.py hashlib.md5(url.encode('utf-8')).hexdigest()
+            return md5Hex(trimmed);
+        }
+
+        function md5Hex(str) {
+            function cmn(q, a, b, x, s, t) {
+                a = add32(add32(a, q), add32(x, t));
+                return add32((a << s) | (a >>> (32 - s)), b);
+            }
+            function ff(a, b, c, d, x, s, t) { return cmn((b & c) | ((~b) & d), a, b, x, s, t); }
+            function gg(a, b, c, d, x, s, t) { return cmn((b & d) | (c & (~d)), a, b, x, s, t); }
+            function hh(a, b, c, d, x, s, t) { return cmn(b ^ c ^ d, a, b, x, s, t); }
+            function ii(a, b, c, d, x, s, t) { return cmn(c ^ (b | (~d)), a, b, x, s, t); }
+            function md5cycle(x, k) {
+                let a = x[0], b = x[1], c = x[2], d = x[3];
+                a = ff(a, b, c, d, k[0], 7, -680876936);
+                d = ff(d, a, b, c, k[1], 12, -389564586);
+                c = ff(c, d, a, b, k[2], 17, 606105819);
+                b = ff(b, c, d, a, k[3], 22, -1044525330);
+                a = ff(a, b, c, d, k[4], 7, -176418897);
+                d = ff(d, a, b, c, k[5], 12, 1200080426);
+                c = ff(c, d, a, b, k[6], 17, -1473231341);
+                b = ff(b, c, d, a, k[7], 22, -45705983);
+                a = ff(a, b, c, d, k[8], 7, 1770035416);
+                d = ff(d, a, b, c, k[9], 12, -1958414417);
+                c = ff(c, d, a, b, k[10], 17, -42063);
+                b = ff(b, c, d, a, k[11], 22, -1990404162);
+                a = ff(a, b, c, d, k[12], 7, 1804603682);
+                d = ff(d, a, b, c, k[13], 12, -40341101);
+                c = ff(c, d, a, b, k[14], 17, -1502002290);
+                b = ff(b, c, d, a, k[15], 22, 1236535329);
+                a = gg(a, b, c, d, k[1], 5, -165796510);
+                d = gg(d, a, b, c, k[6], 9, -1069501632);
+                c = gg(c, d, a, b, k[11], 14, 643717713);
+                b = gg(b, c, d, a, k[0], 20, -373897302);
+                a = gg(a, b, c, d, k[5], 5, -701558691);
+                d = gg(d, a, b, c, k[10], 9, 38016083);
+                c = gg(c, d, a, b, k[15], 14, -660478335);
+                b = gg(b, c, d, a, k[4], 20, -405537848);
+                a = gg(a, b, c, d, k[9], 5, 568446438);
+                d = gg(d, a, b, c, k[14], 9, -1019803690);
+                c = gg(c, d, a, b, k[3], 14, -187363961);
+                b = gg(b, c, d, a, k[8], 20, 1163531501);
+                a = gg(a, b, c, d, k[13], 5, -1444681467);
+                d = gg(d, a, b, c, k[2], 9, -51403784);
+                c = gg(c, d, a, b, k[7], 14, 1735328473);
+                b = gg(b, c, d, a, k[12], 20, -1926607734);
+                a = hh(a, b, c, d, k[5], 4, -378558);
+                d = hh(d, a, b, c, k[8], 11, -2022574463);
+                c = hh(c, d, a, b, k[11], 16, 1839030562);
+                b = hh(b, c, d, a, k[14], 23, -35309556);
+                a = hh(a, b, c, d, k[1], 4, -1530992060);
+                d = hh(d, a, b, c, k[4], 11, 1272893353);
+                c = hh(c, d, a, b, k[7], 16, -155497632);
+                b = hh(b, c, d, a, k[10], 23, -1094730640);
+                a = hh(a, b, c, d, k[13], 4, 681279174);
+                d = hh(d, a, b, c, k[0], 11, -358537222);
+                c = hh(c, d, a, b, k[3], 16, -722521979);
+                b = hh(b, c, d, a, k[6], 23, 76029189);
+                a = hh(a, b, c, d, k[9], 4, -640364487);
+                d = hh(d, a, b, c, k[12], 11, -421815835);
+                c = hh(c, d, a, b, k[15], 16, 530742520);
+                b = hh(b, c, d, a, k[2], 23, -995338651);
+                a = ii(a, b, c, d, k[0], 6, -19863084);
+                d = ii(d, a, b, c, k[7], 10, 1126891415);
+                c = ii(c, d, a, b, k[14], 15, -1416354905);
+                b = ii(b, c, d, a, k[5], 21, -57434055);
+                a = ii(a, b, c, d, k[12], 6, 1700485571);
+                d = ii(d, a, b, c, k[3], 10, -1894986606);
+                c = ii(c, d, a, b, k[10], 15, -1051523);
+                b = ii(b, c, d, a, k[1], 21, -2054922799);
+                a = ii(a, b, c, d, k[8], 6, 1873313359);
+                d = ii(d, a, b, c, k[15], 10, -30611744);
+                c = ii(c, d, a, b, k[6], 15, -1560198380);
+                b = ii(b, c, d, a, k[13], 21, 1309151649);
+                a = ii(a, b, c, d, k[4], 6, -145523070);
+                d = ii(d, a, b, c, k[11], 10, -1120210379);
+                c = ii(c, d, a, b, k[2], 15, 718787259);
+                b = ii(b, c, d, a, k[9], 21, -343485551);
+                x[0] = add32(a, x[0]);
+                x[1] = add32(b, x[1]);
+                x[2] = add32(c, x[2]);
+                x[3] = add32(d, x[3]);
+            }
+            function md5blk(s) {
+                const md5blks = [];
+                for (let i = 0; i < 64; i += 4) {
+                    md5blks[i >> 2] = s.charCodeAt(i) + (s.charCodeAt(i + 1) << 8) + (s.charCodeAt(i + 2) << 16) + (s.charCodeAt(i + 3) << 24);
+                }
+                return md5blks;
+            }
+            function md51(s) {
+                const utf8 = unescape(encodeURIComponent(s));
+                const n = utf8.length;
+                let state = [1732584193, -271733879, -1732584194, 271733878];
+                let i;
+                for (i = 64; i <= n; i += 64) {
+                    md5cycle(state, md5blk(utf8.substring(i - 64, i)));
+                }
+                const tail = utf8.substring(i - 64);
+                const tailBlocks = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                for (i = 0; i < tail.length; i++) {
+                    tailBlocks[i >> 2] |= tail.charCodeAt(i) << ((i % 4) << 3);
+                }
+                tailBlocks[i >> 2] |= 0x80 << ((i % 4) << 3);
+                if (i > 55) {
+                    md5cycle(state, tailBlocks);
+                    for (i = 0; i < 16; i++) tailBlocks[i] = 0;
+                }
+                tailBlocks[14] = n * 8;
+                md5cycle(state, tailBlocks);
+                return state;
+            }
+            function rhex(n) {
+                const hexChars = '0123456789abcdef';
+                let s = '';
+                for (let j = 0; j < 4; j++) {
+                    s += hexChars.charAt((n >> (j * 8 + 4)) & 0x0F) + hexChars.charAt((n >> (j * 8)) & 0x0F);
+                }
+                return s;
+            }
+            function add32(a, b) {
+                return (a + b) & 0xFFFFFFFF;
+            }
+            return md51(str).map(rhex).join('');
+        }
+
+        async function fetchPerJobProgress(jobId) {
+            const url = `${PROGRESS_DIR_RAW_BASE}/${encodeURIComponent(jobId)}.json?t=${Date.now()}`;
+            try {
+                const res = await fetch(url, { cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && typeof data === 'object') {
+                        return data[jobId] && typeof data[jobId] === 'object' ? data[jobId] : data;
+                    }
+                }
+            } catch {
+                // Ignore
+            }
+            return null;
+        }
+
+        async function fetchLegacyProgressMap() {
+            try {
+                const res = await fetch(`${LEGACY_PROGRESS_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && typeof data === 'object') return data;
+                }
+            } catch {
+                // Ignore
+            }
+            return {};
+        }
+
+        async function fetchCatalogItems() {
+            try {
+                const res = await fetch(`${CATALOG_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    return Array.isArray(data) ? data : (Array.isArray(data.history) ? data.history : []);
+                }
+            } catch {
+                // Ignore
+            }
+            return [];
+        }
+
+        function formatRelativeTime(isoOrMs) {
+            if (!isoOrMs) return '—';
+            const dt = new Date(isoOrMs);
+            if (Number.isNaN(dt.getTime())) return '—';
+            return dt.toLocaleTimeString();
+        }
+
+        async function refreshJobs() {
+            const tracked = getTrackedJobs();
+            const legacyMap = await fetchLegacyProgressMap();
+            const catalogItems = await fetchCatalogItems();
+            const catalogById = new Map();
+            for (const item of catalogItems) {
+                if (item && item.id) catalogById.set(String(item.id).toLowerCase(), item);
+            }
+
+            const candidateIds = new Set();
+            for (const t of tracked) {
+                if (t && t.id) candidateIds.add(String(t.id).toLowerCase());
+            }
+            for (const k of Object.keys(legacyMap || {})) {
+                candidateIds.add(String(k).toLowerCase());
+            }
+
+            const merged = [];
+            for (const id of candidateIds) {
+                const base = tracked.find(x => x && String(x.id).toLowerCase() === id) || { id };
+                const perJob = await fetchPerJobProgress(id);
+                const legacy = legacyMap && legacyMap[id] ? legacyMap[id] : null;
+                const live = perJob || legacy || {};
+                const cat = catalogById.get(id) || null;
+
+                let status = live.status || base.status || 'in_progress';
+                let percent = Number(live.percent ?? base.percent ?? 10);
+                let message = live.message || base.message || 'Queued — waiting for progress update';
+                if (cat && status !== 'failed') {
+                    status = 'completed';
+                    percent = 100;
+                    message = live.message || `Completed (${cat.page_count || '?'} pages)`;
+                }
+
+                merged.push({
+                    id,
+                    title: live.display_title || live.title || (cat && (cat.display_title || cat.title)) || base.title || id.slice(0, 10),
+                    source_url: live.source_url || (cat && cat.source_url) || base.source_url || '',
+                    stage: live.stage || (status === 'completed' ? 'completed' : 'queued'),
+                    status,
+                    percent: Math.max(0, Math.min(100, percent)),
+                    message,
+                    current_page: live.current_page || 0,
+                    total_pages: live.total_pages || (cat && cat.page_count) || 0,
+                    updated_at: live.updated_at || (cat && cat.created_at) || base.updated_at || '',
+                    started_at: base.started_at || 0,
+                    html_url: (cat && cat.html_url) || '',
+                    zip_url: (cat && cat.zip_url) || live.zip_url || ''
+                });
+            }
+
+            merged.sort((a, b) => {
+                const rank = s => s === 'in_progress' ? 0 : (s === 'failed' ? 1 : 2);
+                if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
+                const ta = Date.parse(a.updated_at || 0) || a.started_at || 0;
+                const tb = Date.parse(b.updated_at || 0) || b.started_at || 0;
+                return tb - ta;
+            });
+
+            const activeCount = merged.filter(j => j.status === 'in_progress').length;
+            const completedCount = merged.filter(j => j.status === 'completed').length;
+            const failedCount = merged.filter(j => j.status === 'failed').length;
+
+            document.getElementById('activeCountPill').textContent = `Active: ${activeCount}`;
+            document.getElementById('completedCountPill').textContent = `Completed: ${completedCount}`;
+            document.getElementById('failedCountPill').textContent = `Failed: ${failedCount}`;
+            document.getElementById('lastSyncPill').textContent = `Last synced: ${new Date().toLocaleTimeString()}`;
+
+            const grid = document.getElementById('jobsGrid');
+            if (!merged.length) {
+                grid.innerHTML = '<div class="empty-state">No conversions tracked yet. Start one on the Convert page or paste a Job ID / URL above.</div>';
+                return;
+            }
+
+            grid.innerHTML = merged.map(job => {
+                const badgeClass = job.status === 'completed'
+                    ? 'status-completed'
+                    : (job.status === 'failed' ? 'status-failed' : 'status-in_progress');
+                const badgeText = job.status === 'completed'
+                    ? '✅ Completed'
+                    : (job.status === 'failed' ? '❌ Failed' : `⏳ ${job.percent}%`);
+                const fillClass = job.status === 'completed'
+                    ? 'progress-fill done'
+                    : (job.status === 'failed' ? 'progress-fill fail' : 'progress-fill');
+
+                const pageDetail = job.total_pages
+                    ? `Pages: ${job.current_page || 0}/${job.total_pages}`
+                    : `Stage: ${job.stage}`;
+
+                const actions = [];
+                if (job.html_url) {
+                    actions.push(`<a href="${escapeHtml(job.html_url)}" class="action-link" target="_blank" rel="noopener noreferrer">📖 Open</a>`);
+                }
+                if (job.zip_url) {
+                    actions.push(`<a href="${escapeHtml(job.zip_url)}" class="action-link secondary" target="_blank" rel="noopener noreferrer">📦 ZIP</a>`);
+                }
+                if (job.source_url) {
+                    actions.push(`<a href="${escapeHtml(job.source_url)}" class="action-link secondary" target="_blank" rel="noopener noreferrer">📄 Source</a>`);
+                }
+
+                return `
+                    <div class="job-card">
+                        <div class="job-top">
+                            <div class="job-title">${escapeHtml(job.title)}</div>
+                            <span class="status-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+                        </div>
+                        <div class="progress-bar">
+                            <div class="${fillClass}" style="width: ${job.percent}%;"></div>
+                        </div>
+                        <div class="job-msg">${escapeHtml(job.message)} (${job.percent}%)</div>
+                        <div class="job-meta">
+                            <span>${escapeHtml(pageDetail)}</span>
+                            <span>Updated: ${escapeHtml(formatRelativeTime(job.updated_at))}</span>
+                        </div>
+                        <div class="job-id">ID: ${escapeHtml(job.id)}</div>
+                        ${actions.length ? `<div class="job-actions">${actions.join('')}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function handleWatchJob() {
+            const inputEl = document.getElementById('lookupInput');
+            const raw = inputEl.value.trim();
+            if (!raw) return;
+            const jobId = await sha256OrMd5IdFromInput(raw);
+            if (!jobId) return;
+
+            const current = getTrackedJobs().filter(j => j && j.id !== jobId);
+            current.unshift({
+                id: jobId,
+                title: /^https?:\/\//i.test(raw) ? raw.split('/').pop() : jobId.slice(0, 12),
+                source_url: /^https?:\/\//i.test(raw) ? raw : '',
+                started_at: Date.now(),
+                status: 'in_progress',
+                percent: 10,
+                message: 'Watching job...',
+                updated_at: new Date().toISOString()
+            });
+            setTrackedJobs(current);
+            inputEl.value = '';
+            refreshJobs();
+        }
+
+        function handleClearCompleted() {
+            const remaining = getTrackedJobs().filter(j => j && j.status === 'in_progress');
+            setTrackedJobs(remaining);
+            refreshJobs();
+        }
+
+        document.getElementById('refreshBtn').addEventListener('click', refreshJobs);
+        document.getElementById('watchBtn').addEventListener('click', handleWatchJob);
+        document.getElementById('lookupInput').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') handleWatchJob();
+        });
+        document.getElementById('clearCompletedBtn').addEventListener('click', handleClearCompleted);
+
+        refreshJobs();
+        setInterval(refreshJobs, 6000);
+    </script>
+</body>
+</html>
