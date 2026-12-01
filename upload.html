@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <link rel="icon" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" type="image/png">
+    <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="180x180">
+    <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="192x192">
+    <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="512x512">
+    <title>PDF to FlipBook - Convert PDF to Interactive Flipbook</title>
+    <style>
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            color: #e0e0e0;
+            min-height: 100vh;
+        }
+        .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+
+        /* Top Nav */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 20px;
+            padding: 14px 20px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 16px;
+            border: 1px solid rgba(255,255,255,0.08);
+        }
+        .topbar-title {
+            font-size: 20px;
+            font-weight: 700;
+            color: #fff;
+        }
+        .back-link {
+            color: #a5b4fc;
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 600;
+            padding: 8px 14px;
+            border-radius: 10px;
+            background: rgba(102, 126, 234, 0.16);
+            border: 1px solid rgba(102, 126, 234, 0.35);
+        }
+        .back-link:hover {
+            background: rgba(102, 126, 234, 0.28);
+            color: #fff;
+        }
+
+        /* Main Card */
+        .card {
+            background: rgba(30, 30, 50, 0.9);
+            backdrop-filter: blur(10px);
+            border-radius: 24px;
+            padding: 30px;
+            margin-bottom: 30px;
+            border: 1px solid rgba(255,255,255,0.1);
+            box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+        }
+        .card h2 {
+            font-size: 24px;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        /* Drop Zone */
+        .drop-zone {
+            border: 3px dashed rgba(102, 126, 234, 0.5);
+            border-radius: 20px;
+            padding: 60px 40px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            background: rgba(0,0,0,0.2);
+        }
+        .drop-zone:hover, .drop-zone.drag-over {
+            border-color: #667eea;
+            background: rgba(102, 126, 234, 0.1);
+            transform: scale(1.01);
+        }
+        .drop-zone .icon { font-size: 64px; margin-bottom: 20px; }
+        .drop-zone h3 { font-size: 24px; margin-bottom: 10px; }
+        .drop-zone p { color: #888; }
+
+        /* URL & Title Input Section */
+        .url-section {
+            margin: 20px 0;
+            text-align: left;
+            position: relative;
+        }
+        .divider {
+            border-top: 1px solid rgba(255,255,255,0.1);
+            margin: 20px 0;
+            position: relative;
+            text-align: center;
+        }
+        .divider span {
+            position: relative;
+            top: -12px;
+            background: rgba(30,30,50,0.95);
+            padding: 0 15px;
+            color: #888;
+            font-size: 14px;
+        }
+        .field-label {
+            display: block;
+            font-size: 12px;
+            font-weight: 600;
+            color: #a5b4fc;
+            margin-bottom: 8px;
+        }
+        .url-input {
+            width: 100%;
+            padding: 14px 16px;
+            border-radius: 12px;
+            border: 1px solid rgba(255,255,255,0.2);
+            background: rgba(0,0,0,0.3);
+            color: white;
+            font-size: 14px;
+            transition: all 0.3s ease;
+            margin-bottom: 12px;
+        }
+        .url-input:focus {
+            outline: none;
+            border-color: #667eea;
+            background: rgba(0,0,0,0.5);
+        }
+        .url-input::placeholder { color: #666; }
+        .url-hint { font-size: 12px; color: #888; margin-top: 4px; }
+
+        /* File Info */
+        .file-info {
+            margin-top: 20px;
+            padding: 15px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 12px;
+            display: none;
+        }
+        .file-info.show { display: block; animation: fadeIn 0.3s; }
+        .file-name { font-weight: bold; color: #667eea; word-break: break-all; }
+        .file-size { color: #888; font-size: 12px; margin-top: 5px; }
+
+        /* Buttons */
+        .btn-group { display: flex; gap: 15px; margin-top: 20px; flex-wrap: wrap; }
+        .btn {
+            padding: 12px 28px;
+            border-radius: 12px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            border: none;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        .btn-primary:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102,126,234,0.3);
+        }
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-secondary {
+            background: rgba(255,255,255,0.1);
+            color: #e0e0e0;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        .btn-secondary:hover { background: rgba(255,255,255,0.2); }
+
+        /* Progress */
+        .progress-container { margin-top: 20px; display: none; }
+        .progress-bar {
+            width: 100%;
+            height: 6px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 3px;
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea, #764ba2);
+            width: 0%;
+            transition: width 0.3s ease;
+            border-radius: 3px;
+        }
+        .progress-text {
+            text-align: center;
+            margin-top: 10px;
+            font-size: 14px;
+            color: #aaa;
+        }
+
+        /* Logs */
+        .log-area {
+            background: rgba(0,0,0,0.5);
+            border-radius: 12px;
+            padding: 15px;
+            margin-top: 20px;
+            max-height: 220px;
+            overflow-y: auto;
+            font-family: 'Monaco', 'Menlo', monospace;
+            font-size: 12px;
+        }
+        .log-line {
+            padding: 4px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+            font-family: monospace;
+        }
+        .log-info { color: #667eea; }
+        .log-success { color: #10b981; }
+        .log-error { color: #ef4444; }
+        .log-warning { color: #f59e0b; }
+
+        /* Result */
+        .result-area { margin-top: 20px; display: none; }
+        .result-area.show { display: block; animation: fadeIn 0.3s; }
+        .result-links { display: flex; gap: 15px; flex-wrap: wrap; }
+        .result-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 12px 24px;
+            background: rgba(16, 185, 129, 0.1);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            border-radius: 12px;
+            text-decoration: none;
+            color: #10b981;
+            transition: all 0.2s;
+        }
+        .result-link:hover {
+            background: rgba(16, 185, 129, 0.2);
+            transform: translateY(-2px);
+        }
+
+        /* TABLE VIEW for History */
+        .table-wrapper { overflow-x: auto; margin-top: 20px; }
+        .data-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        .data-table th {
+            text-align: left;
+            padding: 16px 12px;
+            background: rgba(0,0,0,0.4);
+            color: #667eea;
+            border-bottom: 2px solid rgba(102,126,234,0.3);
+        }
+        .data-table td {
+            padding: 16px 12px;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+            vertical-align: middle;
+        }
+        .data-table tr:hover { background: rgba(102,126,234,0.1); }
+        .thumbnail-cell { width: 70px; text-align: center; }
+        .thumbnail-img {
+            width: 50px;
+            height: 50px;
+            object-fit: cover;
+            border-radius: 8px;
+        }
+        .link-cell a, .zip-cell a {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 12px;
+            border-radius: 8px;
+            text-decoration: none;
+        }
+        .link-cell a { color: #10b981; background: rgba(16,185,129,0.1); }
+        .link-cell a:hover { background: rgba(16,185,129,0.2); }
+        .zip-cell a { color: #667eea; background: rgba(102,126,234,0.1); }
+        .zip-cell a:hover { background: rgba(102,126,234,0.2); }
+        .timestamp { font-size: 11px; color: #888; white-space: nowrap; }
+        .empty-row td { text-align: center; padding: 60px; color: #888; }
+
+        /* API Section */
+        .api-section {
+            background: #0d1117;
+            border-radius: 12px;
+            padding: 20px;
+            margin-top: 20px;
+        }
+        .code-block {
+            background: #1a1a2e;
+            border-radius: 8px;
+            padding: 15px;
+            overflow-x: auto;
+            font-family: monospace;
+            font-size: 13px;
+            margin: 10px 0;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        /* Footer */
+        .footer {
+            text-align: center;
+            padding: 30px;
+            color: #888;
+            font-size: 14px;
+            border-top: 1px solid rgba(255,255,255,0.1);
+            margin-top: 30px;
+        }
+        .footer a { color: #667eea; text-decoration: none; cursor: pointer; }
+        .footer a:hover { text-decoration: underline; }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @media (max-width: 768px) {
+            .container { padding: 12px; }
+            .drop-zone { padding: 30px 20px; }
+            .btn { padding: 10px 20px; font-size: 14px; }
+            .data-table { font-size: 12px; }
+            .thumbnail-cell { width: 50px; }
+            .thumbnail-img { width: 35px; height: 35px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="topbar">
+            <div class="topbar-title">📖 PDF to FlipBook — Workflow Dispatcher</div>
+            <a href="/" class="back-link">← Back to Bookshelf</a>
+        </div>
+
+        <div class="card">
+            <h2>📄 Upload PDF or Enter URL</h2>
+
+            <!-- Drop Zone for File Selection -->
+            <div class="drop-zone" id="dropZone">
+                <div class="icon">📖</div>
+                <h3>Drag &amp; Drop PDF Here</h3>
+                <p>or click to select a file (fills title; paste or host a public URL below for GitHub Actions)</p>
+                <p style="font-size: 12px; margin-top: 10px;">GitHub Actions downloads public PDF URLs and uploads ZIPs to GitHub Releases</p>
+            </div>
+
+            <div class="file-info" id="fileInfo">
+                <div class="file-name" id="fileName"></div>
+                <div class="file-size" id="fileSize"></div>
+            </div>
+
+            <!-- OR Divider -->
+            <div class="divider">
+                <span>PDF URL &amp; METADATA</span>
+            </div>
+
+            <!-- URL & Optional Title Input Section -->
+            <div class="url-section">
+                <label class="field-label" for="pdfUrlInput">Public PDF URL *</label>
+                <input type="url" id="pdfUrlInput" class="url-input" placeholder="https://example.com/document.pdf">
+
+                <label class="field-label" for="titleInput">Custom Title (optional)</label>
+                <input type="text" id="titleInput" class="url-input" placeholder="Leave blank to derive from PDF filename">
+
+                <div class="url-hint">Dispatches via Netlify Function (<code>/api/dispatch</code>) using server-side <code>.env</code> credentials.</div>
+            </div>
+
+            <div class="btn-group">
+                <button class="btn btn-primary" id="convertBtn" disabled>🔄 Convert to FlipBook</button>
+                <button class="btn btn-secondary" id="clearLogsBtn">🗑️ Clear Logs</button>
+            </div>
+
+            <div class="progress-container" id="progressContainer">
+                <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+                <div class="progress-text" id="progressText">Preparing...</div>
+            </div>
+
+            <div class="log-area" id="logArea">
+                <div class="log-line log-info">✨ Ready! Enter a public PDF URL or drop a PDF to grab its name</div>
+            </div>
+
+            <div class="result-area" id="resultArea">
+                <h3 style="margin-bottom: 15px;">🚀 Workflow Dispatched!</h3>
+                <div class="result-links" id="resultLinks"></div>
+            </div>
+        </div>
+
+        <div class="card" id="historyCard">
+            <h2>📋 Converted PDFs</h2>
+            <div class="table-wrapper">
+                <table class="data-table">
+                    <thead>
+                        <tr><th>Cover</th><th>Title</th><th>Reader</th><th>ZIP</th><th>Created</th></tr>
+                    </thead>
+                    <tbody id="historyBody">
+                        <tr class="empty-row"><td colspan="5">Loading catalog...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>🔌 API Access</h2>
+            <p>Trigger builds through your Netlify serverless function without exposing tokens in client HTML:</p>
+            <div class="api-section">
+                <strong>Dispatch Workflow via POST:</strong>
+                <div class="code-block" id="dispatchExample"></div>
+                <strong>Expected Response:</strong>
+                <div class="code-block" id="dispatchResponseExample"></div>
+                <strong>Catalog JSON Feed:</strong>
+                <div class="code-block" id="catalogExample"></div>
+            </div>
+        </div>
+
+        <div class="footer">
+            Powered by Turn.js + GitHub Actions + Netlify Functions<br>
+            <a href="/">📚 Bookshelf</a> |
+            <a href="/upload">⬆️ Upload Page</a> |
+            <a href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json" target="_blank">📄 magazines.json</a>
+        </div>
+    </div>
+
+    <script>
+        const CATALOG_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json';
+        const PLACEHOLDER_IMG = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/123x180.png';
+
+        let currentFile = null;
+        let currentPdfUrl = '';
+        let isProcessing = false;
+
+        function addLog(msg, type = 'info') {
+            const logArea = document.getElementById('logArea');
+            const line = document.createElement('div');
+            line.className = `log-line log-${type}`;
+            line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            logArea.appendChild(line);
+            line.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        function clearLogs() {
+            document.getElementById('logArea').innerHTML = '';
+            addLog('Logs cleared', 'info');
+        }
+
+        function formatFileSize(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024, sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function formatDate(item) {
+            if (item.timestamp) return new Date(item.timestamp * 1000).toLocaleString();
+            if (item.created_at) return new Date(item.created_at).toLocaleString();
+            return 'N/A';
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text || '';
+            return div.innerHTML;
+        }
+
+        function updateConvertButtonState() {
+            const urlVal = document.getElementById('pdfUrlInput').value.trim();
+            document.getElementById('convertBtn').disabled = isProcessing || !urlVal;
+        }
+
+        function showDispatchResult(result, pdfUrl) {
+            const resultLinks = document.getElementById('resultLinks');
+            resultLinks.innerHTML = `
+                <a href="${escapeHtml(pdfUrl)}" class="result-link" target="_blank" rel="noopener noreferrer">📄 Source PDF</a>
+                <a href="/" class="result-link">📚 View Bookshelf</a>
+            `;
+            document.getElementById('resultArea').classList.add('show');
+            addLog(`✅ Dispatched ${result.workflow || 'workflow'} on branch ${result.ref || 'main'}`, 'success');
+        }
+
+        async function loadHistory() {
+            const tbody = document.getElementById('historyBody');
+            try {
+                const response = await fetch(CATALOG_JSON_URL, { cache: 'no-store' });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const data = await response.json();
+                const items = Array.isArray(data) ? data : (Array.isArray(data.history) ? data.history : []);
+
+                if (items.length === 0) {
+                    tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No flipbooks yet. Trigger your first PDF build above!</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = items.map(item => {
+                    const title = item.display_title || item.original_name || item.title || 'Untitled Flipbook';
+                    const cover = item.cover_url || item.thumbnail_url || PLACEHOLDER_IMG;
+                    const readerHref = item.html_url || '#';
+                    const zipHref = item.zip_url || '#';
+                    return `
+                        <tr>
+                            <td class="thumbnail-cell">
+                                <img src="${escapeHtml(cover)}" class="thumbnail-img" loading="lazy" alt="${escapeHtml(title)}"
+                                     onerror="this.onerror=null;this.src='${PLACEHOLDER_IMG}';">
+                            </td>
+                            <td>${escapeHtml(title)}</td>
+                            <td class="link-cell">
+                                ${readerHref !== '#' ? `<a href="${escapeHtml(readerHref)}" target="_blank" rel="noopener noreferrer">📖 Open</a>` : '<span class="timestamp">Pending</span>'}
+                            </td>
+                            <td class="zip-cell">
+                                ${zipHref !== '#' ? `<a href="${escapeHtml(zipHref)}" target="_blank" rel="noopener noreferrer">📦 ZIP</a>` : '<span class="timestamp">Pending</span>'}
+                            </td>
+                            <td class="timestamp">${escapeHtml(formatDate(item))}</td>
+                        </tr>
+                    `;
+                }).join('');
+            } catch (error) {
+                console.error('Failed to load catalog:', error);
+                tbody.innerHTML = `<tr class="empty-row"><td colspan="5">Could not load catalog (${escapeHtml(error.message)})</td></tr>`;
+            }
+        }
+
+        async function convertPDF() {
+            if (isProcessing) return;
+
+            const pdfUrl = document.getElementById('pdfUrlInput').value.trim();
+            const customTitle = document.getElementById('titleInput').value.trim();
+
+            if (!pdfUrl) {
+                addLog('Please enter a public PDF URL first', 'error');
+                return;
+            }
+
+            isProcessing = true;
+            updateConvertButtonState();
+
+            const progressContainer = document.getElementById('progressContainer');
+            const progressFill = document.getElementById('progressFill');
+            const progressText = document.getElementById('progressText');
+
+            progressContainer.style.display = 'block';
+            document.getElementById('resultArea').classList.remove('show');
+            progressFill.style.width = '30%';
+            progressText.textContent = 'Dispatching GitHub Actions workflow...';
+            addLog(`Sending dispatch request for: ${pdfUrl}`, 'info');
+
+            try {
+                const response = await fetch('/api/dispatch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        pdf_url: pdfUrl,
+                        title: customTitle
+                    })
+                });
+
+                const result = await response.json().catch(() => ({}));
+
+                if (!response.ok || !result.success) {
+                    throw new Error(result.error || `HTTP ${response.status}`);
+                }
+
+                progressFill.style.width = '100%';
+                progressText.textContent = 'Workflow queued on GitHub Actions! Build runs in background.';
+                showDispatchResult(result, pdfUrl);
+            } catch (error) {
+                progressFill.style.width = '0%';
+                progressText.textContent = `❌ ${error.message}`;
+                addLog(`❌ Dispatch error: ${error.message}`, 'error');
+            } finally {
+                isProcessing = false;
+                updateConvertButtonState();
+            }
+        }
+
+        function applySelectedFile(file) {
+            if (!file || (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf'))) {
+                addLog('Please select a valid PDF file', 'error');
+                return;
+            }
+            currentFile = file;
+            document.getElementById('fileName').textContent = file.name;
+            document.getElementById('fileSize').textContent = formatFileSize(file.size);
+            document.getElementById('fileInfo').classList.add('show');
+
+            const titleInput = document.getElementById('titleInput');
+            if (!titleInput.value.trim()) {
+                titleInput.value = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
+            }
+
+            addLog(`Selected local file "${file.name}" (${formatFileSize(file.size)}). Paste its public URL below to run the GitHub workflow.`, 'warning');
+        }
+
+        function handleDrop(e) {
+            e.preventDefault();
+            document.getElementById('dropZone').classList.remove('drag-over');
+            const files = e.dataTransfer.files;
+            if (files && files.length > 0) {
+                applySelectedFile(files[0]);
+            }
+        }
+
+        function handleDragOver(e) {
+            e.preventDefault();
+            document.getElementById('dropZone').classList.add('drag-over');
+        }
+
+        function handleDragLeave(e) {
+            e.preventDefault();
+            document.getElementById('dropZone').classList.remove('drag-over');
+        }
+
+        function selectFile() {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = 'application/pdf,.pdf';
+            input.onchange = (e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                    applySelectedFile(e.target.files[0]);
+                }
+            };
+            input.click();
+        }
+
+        const pdfUrlInput = document.getElementById('pdfUrlInput');
+        pdfUrlInput.addEventListener('input', function () {
+            currentPdfUrl = this.value.trim();
+            updateConvertButtonState();
+        });
+
+        const origin = window.location.origin;
+        document.getElementById('dispatchExample').textContent =
+`curl -X POST ${origin}/api/dispatch \\
+  -H "Content-Type: application/json" \\
+  -d '{"pdf_url":"https://example.com/document.pdf","title":"My Magazine"}'`;
+
+        document.getElementById('dispatchResponseExample').textContent = JSON.stringify({
+            success: true,
+            message: 'GitHub Actions workflow dispatched.',
+            workflow: 'convert-pdf.yml',
+            ref: 'main',
+            pdf_url: 'https://example.com/document.pdf',
+            title: 'My Magazine'
+        }, null, 2);
+
+        document.getElementById('catalogExample').textContent = CATALOG_JSON_URL;
+
+        document.getElementById('dropZone').addEventListener('dragover', handleDragOver);
+        document.getElementById('dropZone').addEventListener('dragleave', handleDragLeave);
+        document.getElementById('dropZone').addEventListener('drop', handleDrop);
+        document.getElementById('dropZone').addEventListener('click', selectFile);
+        document.getElementById('convertBtn').addEventListener('click', convertPDF);
+        document.getElementById('clearLogsBtn').addEventListener('click', clearLogs);
+
+        loadHistory();
+        setInterval(loadHistory, 15000);
+
+        addLog('Full upload UI ready on /upload', 'success');
+        addLog('🔐 GitHub token stays server-side in Netlify .env / site environment variables', 'info');
+    </script>
+</body>
+</html>
