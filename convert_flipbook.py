@@ -27,6 +27,10 @@ DEFAULT_ICON_SVG = (
     "%3Crect width='100' height='100' fill='%23667eea'/%3E"
     "%3Ctext x='50' y='70' text-anchor='middle' fill='white' font-size='60'%3E📖%3C/text%3E%3C/svg%3E"
 )
+OFFLINE_JQUERY_URL = "https://cdn.jsdelivr.net/gh/igiteam/pdftoflipbook@main/jquery-1.12.4.min.js"
+OFFLINE_TURN_URL = "https://cdn.jsdelivr.net/gh/igiteam/pdftoflipbook@main/magazine_turn.js"
+ONLINE_JQUERY_URL = "https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/jquery-1.12.4.min.js"
+ONLINE_TURN_URL = "https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazine_turn.js"
 
 
 def sanitize_pdf_name(raw: str) -> str:
@@ -270,7 +274,7 @@ def generate_flipbook_html(
     cache_key: str,
     domain: str,
 ) -> str:
-    """Exact original flipbook HTML template from generateFlipbookHTML, wired with favicon & OG image URLs."""
+    """Original flipbook HTML template with automatic local (file://) vs online (http/https) script loading."""
     safe_title = title.replace("'", "\\'").replace('"', '\\"')
     icon_url = thumbnail_url or DEFAULT_ICON_SVG
     page_count_num = page_count or 0
@@ -316,8 +320,25 @@ def generate_flipbook_html(
         '    <meta property="og:locale" content="en_US">\n'
         "    \n"
         "    <title>" + safe_title + " - FlipBook</title>\n"
-        '    <script type="text/javascript" src="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/jquery-1.12.4.min.js"></script>\n'
-        '    <script type="text/javascript" src="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazine_turn.js"></script>\n'
+        "    <script>\n"
+        "        (function() {\n"
+        "            const isLocalFile = window.location.protocol === 'file:';\n"
+        "            window.__FLIPBOOK_IS_LOCAL__ = isLocalFile;\n"
+        "            const scripts = isLocalFile\n"
+        "                ? [\n"
+        f"                    {json.dumps(OFFLINE_JQUERY_URL)},\n"
+        f"                    {json.dumps(OFFLINE_TURN_URL)}\n"
+        "                  ]\n"
+        "                : [\n"
+        f"                    {json.dumps(ONLINE_JQUERY_URL)},\n"
+        f"                    {json.dumps(ONLINE_TURN_URL)}\n"
+        "                  ];\n"
+        "            function injectSync(src) {\n"
+        "                document.write('<script type=\"text/javascript\" src=\"' + src + '\"><\\/script>');\n"
+        "            }\n"
+        "            scripts.forEach(injectSync);\n"
+        "        })();\n"
+        "    </script>\n"
         "    <style>\n"
         "        * {\n"
         "            margin: 0;\n"
@@ -565,7 +586,7 @@ def generate_flipbook_html(
         "                });\n"
         "                turnInstance = $('#magazine');\n"
         "                isRebuilding = false;\n"
-        "                console.log('Flip book initialized: ' + displayMode + ' mode, page ' + pageToRestore);\n"
+        "                console.log('Flip book initialized (' + (window.__FLIPBOOK_IS_LOCAL__ ? 'file://' : 'http(s)://') + '): ' + displayMode + ' mode, page ' + pageToRestore);\n"
         "            }, 50);\n"
         "        }\n"
         "        \n"
