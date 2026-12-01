@@ -1,0 +1,1026 @@
+#!/usr/bin/env python3
+"""
+Convert a public PDF or CBZ URL into a flipbook using the original Turn.js +
+ribbon slider flipbook template, upload the ZIP to a GitHub Release, and update
+the catalog JSON.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+DEFAULT_PLACEHOLDER_COVER = "https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/123x180.png"
+
+
+def sanitize_pdf_name(raw: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9]", "_", (raw or "").strip())
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    return cleaned or "document"
+
+
+def make_slug(raw: str) -> str:
+    slug = re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", (raw or "").lower())).strip("-")
+    return slug or "flipbook"
+
+
+def infer_title_from_url(url: str) -> str:
+    path = unquote(urlparse(url).path or "")
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem.replace("_", " ").strip() or "Flipbook Issue"
+
+
+def detect_format(url: str, requested_format: str, magic_bytes: bytes) -> str:
+    req = (requested_format or "auto").strip().lower()
+    if req in {"pdf", "cbz"}:
+        return req
+
+    ext = os.path.splitext(unquote(urlparse(url).path or "").lower())[1]
+    if ext == ".cbz":
+        return "cbz"
+    if ext == ".pdf":
+        return "pdf"
+
+    if magic_bytes.startswith(b"%PDF-"):
+        return "pdf"
+    if magic_bytes.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+        return "cbz"
+
+    raise RuntimeError(f"Could not detect PDF or CBZ format from URL or file signature: {url}")
+
+
+def download_file(url: str, dest_path: Path, timeout: int = 180) -> bytes:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (compatible; FlipBookAction/1.0)",
+            "Accept": "*/*",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest_path, "wb") as out:
+        first_chunk = b""
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            if not first_chunk:
+                first_chunk = chunk[:16]
+            out.write(chunk)
+    return first_chunk
+
+
+def render_pdf_to_pages(pdf_path: Path, out_dir: Path, pdf_name: str) -> int:
+    if not shutil.which("pdfinfo") or not shutil.which("pdftoppm"):
+        raise RuntimeError("Missing pdfinfo or pdftoppm (install poppler-utils in workflow).")
+
+    info = subprocess.check_output(["pdfinfo", str(pdf_path)], text=True)
+    match = re.search(r"^Pages:\s+(\d+)", info, re.MULTILINE)
+    if not match:
+        raise RuntimeError("Failed to read page count from pdfinfo output.")
+
+    page_count = int(match.group(1))
+    if page_count <= 0:
+        raise RuntimeError("PDF reported 0 pages.")
+
+    for page_num in range(1, page_count + 1):
+        prefix = str(out_dir / f"{pdf_name}_page_{page_num}")
+        subprocess.run(
+            [
+                "pdftoppm",
+                "-png",
+                "-cropbox",
+                "-f",
+                str(page_num),
+                "-l",
+                str(page_num),
+                "-singlefile",
+                str(pdf_path),
+                prefix,
+            ],
+            check=True,
+        )
+
+    return page_count
+
+
+def extract_cbz_to_pages(cbz_path: Path, out_dir: Path, pdf_name: str) -> int:
+    if not zipfile.is_zipfile(cbz_path):
+        raise RuntimeError("Downloaded CBZ file is not a valid ZIP archive.")
+
+    with tempfile.TemporaryDirectory() as extract_tmp:
+        extract_dir = Path(extract_tmp)
+        with zipfile.ZipFile(cbz_path, "r") as zf:
+            zf.extractall(extract_dir)
+
+        image_files = []
+        for root, _, files in os.walk(extract_dir):
+            for fname in files:
+                p = Path(root) / fname
+                if fname.startswith(".") or "__MACOSX" in p.parts:
+                    continue
+                if p.suffix.lower() in IMAGE_EXTS:
+                    image_files.append(p)
+
+        image_files.sort(
+            key=lambda p: [
+                int(tok) if tok.isdigit() else tok.lower()
+                for tok in re.split(r"(\d+)", str(p.relative_to(extract_dir)))
+            ]
+        )
+
+        if not image_files:
+            raise RuntimeError("No image pages found inside CBZ archive.")
+
+        # Original flipbook script loads `${title}_page_${pageNum}.png`, so output PNGs
+        for idx, src_img in enumerate(image_files, start=1):
+            dest_png = out_dir / f"{pdf_name}_page_{idx}.png"
+            if src_img.suffix.lower() == ".png":
+                shutil.copyfile(src_img, dest_png)
+            elif shutil.which("pdftoppm") or shutil.which("convert"):
+                if shutil.which("convert"):
+                    subprocess.run(["convert", str(src_img), str(dest_png)], check=True)
+                else:
+                    shutil.copyfile(src_img, dest_png)
+            else:
+                shutil.copyfile(src_img, dest_png)
+
+        return len(image_files)
+
+
+def generate_flipbook_html(title: str, page_count: int, thumbnail_url: str, cache_key: str, domain: str) -> str:
+    """Exact original flipbook HTML template from generateFlipbookHTML."""
+    safe_title = title.replace("'", "\\'").replace('"', '\\"')
+    icon_url = (
+        thumbnail_url
+        or "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23667eea'/%3E%3Ctext x='50' y='70' text-anchor='middle' fill='white' font-size='60'%3E📖%3C/text%3E%3C/svg%3E"
+    )
+    page_count_num = page_count or 0
+
+    og_image_base = f"https://{domain}" if domain else ""
+    og_image_weserv = (
+        f"{og_image_base}/weserv/?url={og_image_base}/api/og/{cache_key}&w=1200&h=630"
+        if og_image_base
+        else icon_url
+    )
+
+    return (
+        "<!DOCTYPE html>\n"
+        "<html>\n"
+        "<head>\n"
+        '    <meta charset="UTF-8">\n'
+        '    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">\n'
+        '    <meta name="apple-mobile-web-app-capable" content="yes">\n'
+        '    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">\n'
+        "    \n"
+        "    <!-- Favicons -->\n"
+        '    <link rel="icon" type="image/png" href="' + icon_url + '">\n'
+        '    <link rel="apple-touch-icon" href="' + icon_url + '" sizes="180x180">\n'
+        "    \n"
+        "    <!-- Open Graph / Social Media Meta Tags -->\n"
+        '    <meta property="og:title" content="' + safe_title + ' - Interactive Flipbook">\n'
+        '    <meta property="og:description" content="Interactive flipbook magazine with '
+        + str(page_count_num)
+        + ' pages. Read online with realistic page-turning effects.">\n'
+        '    <meta property="og:image" content="' + og_image_weserv + '">\n'
+        '    <meta property="og:image:width" content="1200">\n'
+        '    <meta property="og:image:height" content="630">\n'
+        '    <meta property="og:image:alt" content="' + safe_title + ' flipbook cover">\n'
+        '    <meta property="og:type" content="website">\n'
+        '    <meta property="og:url" content="'
+        + (f"https://{domain}/output/flipbook_{cache_key}/{safe_title}_flipbook.html" if domain else "")
+        + '">\n'
+        '    <meta property="og:site_name" content="PDF to FlipBook">\n'
+        "    \n"
+        "    <!-- Twitter Card -->\n"
+        '    <meta name="twitter:card" content="summary_large_image">\n'
+        '    <meta name="twitter:title" content="' + safe_title + ' - FlipBook">\n'
+        '    <meta name="twitter:description" content="Interactive flipbook magazine with '
+        + str(page_count_num)
+        + ' pages">\n'
+        '    <meta name="twitter:image" content="' + og_image_weserv + '">\n'
+        '    <meta name="twitter:image:alt" content="' + safe_title + ' flipbook preview">\n'
+        "    \n"
+        "    <!-- Additional OG tags for better sharing -->\n"
+        '    <meta property="og:locale" content="en_US">\n'
+        "    \n"
+        "    <title>" + safe_title + " - FlipBook</title>\n"
+        '    <script type="text/javascript" src="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/jquery-1.12.4.min.js"></script>\n'
+        '    <script type="text/javascript" src="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazine_turn.js"></script>\n'
+        "    <style>\n"
+        "        * {\n"
+        "            margin: 0;\n"
+        "            padding: 0;\n"
+        "            box-sizing: border-box;\n"
+        "        }\n"
+        "        \n"
+        "        body {\n"
+        "            background: #2c3e50;\n"
+        "            display: flex;\n"
+        "            justify-content: center;\n"
+        "            align-items: center;\n"
+        "            min-height: 100vh;\n"
+        "            font-family: 'Segoe UI', Arial, sans-serif;\n"
+        "            padding: 0px;\n"
+        "            overflow: hidden;\n"
+        "            position: fixed;\n"
+        "            top: 0;\n"
+        "            left: 0;\n"
+        "            right: 0;\n"
+        "            bottom: 0;\n"
+        "            -webkit-overflow-scrolling: touch;\n"
+        "            overscroll-behavior: none;\n"
+        "        }\n"
+        "        \n"
+        "        #magazine {\n"
+        "            width: 100vw;\n"
+        "            height: 100vh;\n"
+        "            background: #fff;\n"
+        "            overscroll-behavior: none;\n"
+        "        }\n"
+        "        \n"
+        "        #magazine .turn-page {\n"
+        "            background-size: 100.5% 100.5% !important;\n"
+        "            background-position: center;\n"
+        "            background-repeat: no-repeat;\n"
+        "            background-color: #cbcbcb63;\n"
+        "        }\n"
+        "        \n"
+        "        html {\n"
+        "            overflow: hidden;\n"
+        "            position: fixed;\n"
+        "            width: 100%;\n"
+        "            height: 100%;\n"
+        "            overscroll-behavior: none;\n"
+        "            touch-action: pan-y pinch-zoom;\n"
+        "        }\n"
+        "        \n"
+        "        .turn-page.loading {\n"
+        "            position: relative;\n"
+        "        }\n"
+        "        \n"
+        "        .turn-page.loading::after {\n"
+        '            content: "📰";\n'
+        "            position: absolute;\n"
+        "            top: 50%;\n"
+        "            left: 50%;\n"
+        "            transform: translate(-50%, -50%);\n"
+        "            font-size: 40px;\n"
+        "            animation: spin 1s linear infinite;\n"
+        "        }\n"
+        "        \n"
+        "        @keyframes spin {\n"
+        "            from {\n"
+        "                transform: translate(-50%, -50%) rotate(0deg);\n"
+        "            }\n"
+        "            to {\n"
+        "                transform: translate(-50%, -50%) rotate(360deg);\n"
+        "            }\n"
+        "        }\n"
+        "        \n"
+        "        @media (hover: none) and (pointer: coarse) {\n"
+        "            html, body {\n"
+        "                margin: 0 !important;\n"
+        "                padding: 0 !important;\n"
+        "                top: 0 !important;\n"
+        "                left: 0 !important;\n"
+        "                position: fixed !important;\n"
+        "            }\n"
+        "            body {\n"
+        "                display: block !important;\n"
+        "                align-items: flex-start !important;\n"
+        "                justify-content: flex-start !important;\n"
+        "            }\n"
+        "            #magazine {\n"
+        "                top: 0 !important;\n"
+        "                left: 0 !important;\n"
+        "                position: absolute !important;\n"
+        "                margin: 0 !important;\n"
+        "            }\n"
+        "            #pageScrollOverlay {\n"
+        "                top: 0 !important;\n"
+        "                bottom: 0 !important;\n"
+        "                transform: translateX(-50%) !important;\n"
+        "            }\n"
+        "        }\n"
+        "    </style>\n"
+        "</head>\n"
+        "<body>\n"
+        '    <div id="magazine"></div>\n'
+        "    <script>\n"
+        "        const totalPages = " + str(page_count_num) + ";\n"
+        "        const title = '" + safe_title + "';\n"
+        "        \n"
+        "        let currentPageNumber = 1;\n"
+        "        let turnInstance = null;\n"
+        "        let isRebuilding = false;\n"
+        "        let loadedPages = new Set();\n"
+        "        let loadingPages = new Set();\n"
+        "        let preloadQueue = [];\n"
+        "        \n"
+        "        function getSavedPage() {\n"
+        "            const storageKey = 'flipbook_last_page_' + title;\n"
+        "            const saved = localStorage.getItem(storageKey);\n"
+        "            if (saved && !isNaN(saved) && saved >= 1 && saved <= totalPages) {\n"
+        "                return parseInt(saved);\n"
+        "            }\n"
+        "            return 1;\n"
+        "        }\n"
+        "\n"
+        "        function savePage(pageNum) {\n"
+        "            const storageKey = 'flipbook_last_page_' + title;\n"
+        "            localStorage.setItem(storageKey, pageNum);\n"
+        "        }\n"
+        "        \n"
+        "        function createMagazine() {\n"
+        "            const magazine = $('#magazine');\n"
+        "            magazine.empty();\n"
+        "            for (let i = 1; i <= totalPages; i++) {\n"
+        "                const pageDiv = $('<div>')\n"
+        "                    .addClass('turn-page loading')\n"
+        "                    .attr('data-page', i)\n"
+        "                    .attr('data-loaded', 'false');\n"
+        "                magazine.append(pageDiv);\n"
+        "            }\n"
+        "        }\n"
+        "        \n"
+        "        function loadPageImage(pageNum, priority = false) {\n"
+        "            return new Promise((resolve) => {\n"
+        "                if (loadedPages.has(pageNum) || loadingPages.has(pageNum)) {\n"
+        "                    resolve();\n"
+        "                    return;\n"
+        "                }\n"
+        "                const pageDiv = $('.turn-page[data-page=\"' + pageNum + '\"]');\n"
+        "                if (!pageDiv.length) {\n"
+        "                    resolve();\n"
+        "                    return;\n"
+        "                }\n"
+        "                if (pageDiv.attr('data-loaded') === 'true') {\n"
+        "                    loadedPages.add(pageNum);\n"
+        "                    resolve();\n"
+        "                    return;\n"
+        "                }\n"
+        "                loadingPages.add(pageNum);\n"
+        "                const img = new Image();\n"
+        "                const imgPath = title + '_page_' + pageNum + '.png';\n"
+        "                img.onload = function () {\n"
+        "                    pageDiv.css('background-image', 'url(' + imgPath + ')');\n"
+        "                    pageDiv.removeClass('loading');\n"
+        "                    pageDiv.attr('data-loaded', 'true');\n"
+        "                    loadedPages.add(pageNum);\n"
+        "                    loadingPages.delete(pageNum);\n"
+        "                    if (priority) console.log('[Priority] Page ' + pageNum + ' loaded');\n"
+        "                    resolve();\n"
+        "                };\n"
+        "                img.onerror = function () {\n"
+        '                    pageDiv.css(\'background-image\', \'url(\\\'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="100%25" height="100%25"%3E%3Crect width="100%25" height="100%25" fill="%23333"/%3E%3Ctext x="50%25" y="50%25" text-anchor="middle" fill="%23666" font-size="20"%3EPage \' + pageNum + \'%3C/text%3E%3C/svg%3E\\\')\');\n'
+        "                    pageDiv.removeClass('loading');\n"
+        "                    pageDiv.attr('data-loaded', 'error');\n"
+        "                    loadingPages.delete(pageNum);\n"
+        "                    console.warn('Failed to load page ' + pageNum + ': ' + imgPath);\n"
+        "                    resolve();\n"
+        "                };\n"
+        "                img.src = imgPath;\n"
+        "            });\n"
+        "        }\n"
+        "        \n"
+        "        function preloadNearbyPages(currentPage, displayMode) {\n"
+        "            let pagesToPreload = [];\n"
+        "            if (displayMode === 'single') {\n"
+        "                pagesToPreload = [currentPage + 1, currentPage + 2, currentPage + 3, currentPage + 4, currentPage + 5, currentPage - 1, currentPage - 2];\n"
+        "            } else {\n"
+        "                pagesToPreload = [currentPage + 1, currentPage + 2, currentPage + 3, currentPage + 4, currentPage - 1, currentPage - 2];\n"
+        "            }\n"
+        "            const pagesToLoad = pagesToPreload.filter(pageNum => {\n"
+        "                return pageNum >= 1 && pageNum <= totalPages && !loadedPages.has(pageNum) && !loadingPages.has(pageNum);\n"
+        "            });\n"
+        "            if (pagesToLoad.length > 0) {\n"
+        "                if (displayMode === 'single' && currentPage + 1 <= totalPages && !loadedPages.has(currentPage + 1)) {\n"
+        "                    loadPageImage(currentPage + 1, true);\n"
+        "                }\n"
+        "                pagesToLoad.forEach((pageNum, index) => {\n"
+        "                    if (pageNum !== currentPage + 1) {\n"
+        "                        setTimeout(() => {\n"
+        "                            if (!loadedPages.has(pageNum) && !loadingPages.has(pageNum)) loadPageImage(pageNum);\n"
+        "                        }, index * 150);\n"
+        "                    }\n"
+        "                });\n"
+        "            }\n"
+        "        }\n"
+        "        \n"
+        "        function initFlipBook() {\n"
+        "            if (isRebuilding) return;\n"
+        "            isRebuilding = true;\n"
+        "            const isLandscape = window.matchMedia('(orientation: landscape)').matches;\n"
+        "            const displayMode = isLandscape ? 'double' : 'single';\n"
+        "            let pageToRestore = currentPageNumber;\n"
+        "            if (pageToRestore < 1) pageToRestore = 1;\n"
+        "            if (pageToRestore > totalPages) pageToRestore = totalPages;\n"
+        "            if (turnInstance) {\n"
+        "                try { $('#magazine').turn('destroy'); } catch (e) { console.log('Destroy error:', e); }\n"
+        "            }\n"
+        "            setTimeout(() => {\n"
+        "                $('#magazine').turn({\n"
+        "                    display: displayMode,\n"
+        "                    acceleration: true,\n"
+        "                    gradients: !$.isTouch,\n"
+        "                    elevation: 50,\n"
+        "                    duration: 400,\n"
+        "                    page: pageToRestore,\n"
+        "                    when: {\n"
+        "                        turning: function (e, page) {\n"
+        "                            if (page >= 1 && page <= totalPages && !loadedPages.has(page)) loadPageImage(page, true);\n"
+        "                        },\n"
+        "                        turned: function (e, page) {\n"
+        "                            currentPageNumber = page;\n"
+        "                            savePage(page);\n"
+        "                            const currentDisplayMode = $(this).turn('display');\n"
+        "                            const visiblePages = $(this).turn('view');\n"
+        "                            visiblePages.forEach(pageNum => { if (pageNum > 0 && pageNum <= totalPages) loadPageImage(pageNum); });\n"
+        "                            preloadNearbyPages(page, currentDisplayMode);\n"
+        "                        },\n"
+        "                        first: function () {\n"
+        "                            const firstPages = $(this).turn('view');\n"
+        "                            firstPages.forEach(pageNum => { if (pageNum > 0 && pageNum <= totalPages) loadPageImage(pageNum); });\n"
+        "                            const currentDisplayMode = $(this).turn('display');\n"
+        "                            preloadNearbyPages(pageToRestore, currentDisplayMode);\n"
+        "                        },\n"
+        "                        missing: function (e, pages) {\n"
+        "                            for (let i = 0; i < pages.length; i++) {\n"
+        "                                if (pages[i] >= 1 && pages[i] <= totalPages) loadPageImage(pages[i], true);\n"
+        "                            }\n"
+        "                        }\n"
+        "                    }\n"
+        "                });\n"
+        "                turnInstance = $('#magazine');\n"
+        "                isRebuilding = false;\n"
+        "                console.log('Flip book initialized: ' + displayMode + ' mode, page ' + pageToRestore);\n"
+        "            }, 50);\n"
+        "        }\n"
+        "        \n"
+        "        createMagazine();\n"
+        "        \n"
+        "        async function initialPreload() {\n"
+        "            for (let i = 1; i <= 6; i++) {\n"
+        "                if (i <= totalPages) await loadPageImage(i, true);\n"
+        "            }\n"
+        "            console.log('Initial preload complete');\n"
+        "        }\n"
+        "        \n"
+        "        currentPageNumber = getSavedPage();\n"
+        "        initialPreload();\n"
+        "        $(window).ready(function () { initFlipBook(); });\n"
+        "        \n"
+        "        $(window).on('orientationchange', function () {\n"
+        "            if (turnInstance) {\n"
+        "                try {\n"
+        "                    const currentView = turnInstance.turn('view');\n"
+        "                    if (currentView && currentView.length) currentPageNumber = currentView[0] || currentPageNumber;\n"
+        "                } catch (e) { }\n"
+        "            }\n"
+        "            setTimeout(() => {\n"
+        "                createMagazine();\n"
+        "                loadedPages.clear();\n"
+        "                loadingPages.clear();\n"
+        "                preloadQueue = [];\n"
+        "                initFlipBook();\n"
+        "                initialPreload();\n"
+        "            }, 100);\n"
+        "        });\n"
+        "        \n"
+        "        let resizeTimer;\n"
+        "        $(window).on('resize', function () {\n"
+        "            clearTimeout(resizeTimer);\n"
+        "            resizeTimer = setTimeout(() => {\n"
+        "                if (turnInstance) {\n"
+        "                    try {\n"
+        "                        const currentView = turnInstance.turn('view');\n"
+        "                        if (currentView && currentView.length) currentPageNumber = currentView[0] || currentPageNumber;\n"
+        "                    } catch (e) { }\n"
+        "                    const isLandscape = window.matchMedia('(orientation: landscape)').matches;\n"
+        "                    const displayMode = isLandscape ? 'double' : 'single';\n"
+        "                    if (turnInstance.turn('display') !== displayMode) {\n"
+        "                        setTimeout(() => {\n"
+        "                            createMagazine();\n"
+        "                            loadedPages.clear();\n"
+        "                            loadingPages.clear();\n"
+        "                            preloadQueue = [];\n"
+        "                            initFlipBook();\n"
+        "                            initialPreload();\n"
+        "                        }, 100);\n"
+        "                    } else {\n"
+        "                        try { turnInstance.turn('resize'); } catch (e) { }\n"
+        "                    }\n"
+        "                }\n"
+        "            }, 200);\n"
+        "        });\n"
+        "        \n"
+        "        $(window).bind('keydown', function (e) {\n"
+        "            if (e.keyCode == 37) { $('#magazine').turn('previous'); e.preventDefault(); }\n"
+        "            else if (e.keyCode == 39) { $('#magazine').turn('next'); e.preventDefault(); }\n"
+        "        });\n"
+        "        \n"
+        "        document.body.addEventListener('touchmove', function (e) {\n"
+        "            if (e.target === document.body || e.target === document.documentElement) e.preventDefault();\n"
+        "        }, { passive: false });\n"
+        "        \n"
+        "        document.body.addEventListener('touchend', function () {\n"
+        "            setTimeout(() => {\n"
+        "                if (turnInstance) {\n"
+        "                    try {\n"
+        "                        const currentView = turnInstance.turn('view');\n"
+        "                        if (currentView && currentView.length) {\n"
+        "                            currentPageNumber = currentView[0] || currentPageNumber;\n"
+        "                            savePage(currentPageNumber);\n"
+        "                        }\n"
+        "                    } catch (e) { }\n"
+        "                }\n"
+        "            }, 100);\n"
+        "        });\n"
+        "        \n"
+        "        console.log('Flip book initialized with ' + totalPages + ' pages (aggressive preloading enabled)');\n"
+        "        console.log('Next page is preloaded before you flip for smooth transitions');\n"
+        "    </script>\n"
+        "\n"
+        "    <script>\n"
+        "        (function () {\n"
+        "            let pageScrollDragging = false;\n"
+        "            let pageTrackStartY = 0;\n"
+        "            let pageTrackStartScroll = 0;\n"
+        "            let currentTotalPages = " + str(page_count_num) + ";\n"
+        "            let hideTimeout = null;\n"
+        "            let activeTimeout = null;\n"
+        "\n"
+        "            function getSavedPage() {\n"
+        "                const storageKey = 'flipbook_last_page_' + title;\n"
+        "                const saved = localStorage.getItem(storageKey);\n"
+        "                if (saved && !isNaN(saved) && saved >= 1 && saved <= currentTotalPages) {\n"
+        "                    return parseInt(saved);\n"
+        "                }\n"
+        "                return 1;\n"
+        "            }\n"
+        "\n"
+        "            function savePage(pageNum) {\n"
+        "                const storageKey = 'flipbook_last_page_' + title;\n"
+        "                localStorage.setItem(storageKey, pageNum);\n"
+        "            }\n"
+        "\n"
+        "            function createScrollOverlay() {\n"
+        "                if (document.getElementById('pageScrollOverlay')) return;\n"
+        "\n"
+        '                const overlayHTML = `\n'
+        '                <div id="pageScrollOverlay" style="\n'
+        "                    position: fixed;\n"
+        "                    left: 50%;\n"
+        "                    transform: translateX(-50%);\n"
+        "                    top: 0;\n"
+        "                    bottom: 0;\n"
+        "                    z-index: 9999;\n"
+        "                    display: flex;\n"
+        "                    flex-direction: column;\n"
+        "                    align-items: center;\n"
+        "                    justify-content: center;\n"
+        "                    pointer-events: none;\n"
+        "                    opacity: 0;\n"
+        "                    transition: opacity 0.3s ease;\n"
+        '                ">\n'
+        '                    <div class="vertical-ribbon-base" style="\n'
+        "                        position: absolute;\n"
+        "                        overflow: hidden;\n"
+        "                        left: 50%;\n"
+        "                        transform: translateX(-50%);\n"
+        "                        top: 0;\n"
+        "                        bottom: 0;\n"
+        "                        font-size: 14px;\n"
+        "                        font-weight: bold;\n"
+        "                        color: #fff;\n"
+        "                        --r: 0.8em;\n"
+        "                        border-inline: 0.5em solid #0000;\n"
+        "                        padding: 0.5em 0.2em calc(var(--r) + 0.2em);\n"
+        "                        clip-path: polygon(0 0, 100% 0, 100% 100%, calc(100% - 0.5em) 100%, 50% calc(100% - var(--r)), 0.5em 100%, 0 100%);\n"
+        "                        background: url('https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/ribbon.png') repeat-y center top / 100% auto;\n"
+        "                        width: 48px;\n"
+        "                        height: 85vh;\n"
+        "                        max-height: 85%;\n"
+        "                        display: flex;\n"
+        "                        align-items: center;\n"
+        "                        justify-content: center;\n"
+        "                        white-space: nowrap;\n"
+        "                        box-shadow: 2px 2px 8px rgba(0,0,0,0.3);\n"
+        "                        z-index: 9998;\n"
+        '                    ">\n'
+        '                        <span style="writing-mode: vertical-rl; text-orientation: mixed;"></span>\n'
+        "                    </div>\n"
+        "                    \n"
+        '                    <div id="pageDisplayCenter" style="\n'
+        "                        position: absolute;\n"
+        "                        left: 28px;\n"
+        "                        top: calc(50% - 3px);\n"
+        "                        transform: translateY(-50%);\n"
+        "                        font-family: 'Georgia', 'Times New Roman', serif;\n"
+        "                        font-size: 12px;\n"
+        "                        font-weight: normal;\n"
+        "                        font-style: italic;\n"
+        "                        color: #fff8e7;\n"
+        "                        background: url('https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/ribbon2.png') no-repeat center / 100% 100%;\n"
+        "                        padding: 8px;\n"
+        "                        border-radius: 0 4px 4px 0;\n"
+        "                        backdrop-filter: blur(4px);\n"
+        "                        pointer-events: none;\n"
+        "                        white-space: nowrap;\n"
+        "                        z-index: 10;\n"
+        "                        box-shadow: 2px 2px 8px rgba(0,0,0,0.3);\n"
+        "                        opacity: 0;\n"
+        "                        transition: opacity 0.2s ease;\n"
+        "                        letter-spacing: 0.5px;\n"
+        '                    ">\n'
+        '                        <span style="font-family: monospace; font-style: normal; font-weight: bold;"></span>${getSavedPage()} / ${currentTotalPages}\n'
+        "                    </div>\n"
+        "                    \n"
+        '                    <div id="pageSliderContainer" style="\n'
+        "                        position: relative;\n"
+        "                        width: 32px;\n"
+        "                        height: 85vh;\n"
+        "                        max-height: 85%;\n"
+        "                        background: transparent;\n"
+        "                        touch-action: none;\n"
+        "                        pointer-events: auto;\n"
+        "                        cursor: grab;\n"
+        "                        z-index: 9999;\n"
+        '                    ">\n'
+        '                        <div style="\n'
+        "                            position: absolute;\n"
+        "                            top: 0;\n"
+        "                            left: 0;\n"
+        "                            width: 100%;\n"
+        "                            height: 88vh;\n"
+        "                            max-height: 88%;\n"
+        "                            overflow: hidden;\n"
+        "                            pointer-events: none;\n"
+        '                        ">\n'
+        '                            <div id="pageTrack" style="\n'
+        "                                position: absolute;\n"
+        "                                top: 0;\n"
+        "                                left: 0;\n"
+        "                                width: 100%;\n"
+        "                                transition: none;\n"
+        '                            "></div>\n'
+        "                        </div>\n"
+        "                        \n"
+        '                        <div style="\n'
+        "                            position: absolute;\n"
+        "                            left: 50%;\n"
+        "                            top: 50%;\n"
+        "                            transform: translate(-50%, -50%);\n"
+        "                            font-size: 20px;\n"
+        "                            font-weight: bold;\n"
+        "                            color: #fff;\n"
+        "                            --r: 0.5em;\n"
+        "                            border-inline: 0.3em solid #0000;\n"
+        "                            padding: 0.3em 0.15em calc(var(--r) + 0.15em);\n"
+        "                            clip-path: polygon(0 0, 100% 0, 100% 100%, calc(100% - 0.3em) calc(100% - var(--r)), 50% 100%, 0.3em calc(100% - var(--r)), 0 100%);\n"
+        "                            width: 36px;\n"
+        "                            height: 40px;\n"
+        "                            white-space: nowrap;\n"
+        "                            z-index: 15;\n"
+        "                            pointer-events: none;\n"
+        "                            display: flex;\n"
+        "                            align-items: center;\n"
+        "                            justify-content: center;\n"
+        '                        ">\n'
+        '                            <span style="writing-mode: vertical-rl; text-orientation: mixed;">📖</span>\n'
+        "                        </div>\n"
+        "                    </div>\n"
+        "                </div>\n"
+        "            `;\n"
+        "                document.body.insertAdjacentHTML('beforeend', overlayHTML);\n"
+        "                updateOverlayPosition();\n"
+        "            }\n"
+        "\n"
+        "            function updateOverlayPosition() {\n"
+        "                const overlay = document.getElementById('pageScrollOverlay');\n"
+        "                if (!overlay) return;\n"
+        "\n"
+        "                const isLandscape = window.matchMedia('(orientation: landscape)').matches;\n"
+        "                const displayMode = isLandscape ? 'double' : 'single';\n"
+        "                const isIPad = /iPad|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document;\n"
+        "\n"
+        "                if (displayMode === 'single') {\n"
+        "                    if (isIPad) {\n"
+        "                        overlay.style.left = '15px';\n"
+        "                    } else {\n"
+        "                        overlay.style.left = '0px';\n"
+        "                    }\n"
+        "                    overlay.style.transform = 'translateX(0)';\n"
+        "                } else {\n"
+        "                    overlay.style.left = '50%';\n"
+        "                    overlay.style.transform = 'translateX(-50%)';\n"
+        "                }\n"
+        "            }\n"
+        "\n"
+        "            function showOverlay(duration) { duration = duration || 3000; const o=document.getElementById('pageScrollOverlay'); if(o){o.style.opacity='1';if(hideTimeout)clearTimeout(hideTimeout);hideTimeout=setTimeout(function(){if(o&&!pageScrollDragging)o.style.opacity='0';},duration);} }\n"
+        "            function showDisplay(duration) { duration = duration || 3000; const d=document.getElementById('pageDisplayCenter'); if(d){d.style.opacity='1';if(activeTimeout)clearTimeout(activeTimeout);activeTimeout=setTimeout(function(){if(d&&!pageScrollDragging)d.style.opacity='0';},duration);} }\n"
+        '            function updatePageDisplay(pageNum) { const d=document.getElementById(\'pageDisplayCenter\'); if(d){d.innerHTML=\'<span style="font-family:monospace;font-style:normal;font-weight:bold;"></span>\' + pageNum + \'/\' + currentTotalPages; savePage(pageNum); showDisplay();} }\n'
+        "\n"
+        "            function createPageNotches() {\n"
+        "                const track = document.getElementById('pageTrack');\n"
+        "                const container = document.getElementById('pageSliderContainer');\n"
+        "                if (!track || !container) return;\n"
+        "                track.innerHTML = '';\n"
+        "                const notchCount = Math.min(currentTotalPages, 51);\n"
+        "                const containerHeight = container.offsetHeight;\n"
+        "                const notchSpacing = containerHeight / (notchCount - 1);\n"
+        "                const centerX = container.offsetWidth / 2;\n"
+        "                const centerIndex = Math.floor(notchCount / 2);\n"
+        "                for (let i = 0; i < notchCount; i++) {\n"
+        "                    const notch = document.createElement('div');\n"
+        "                    notch.style.position = 'absolute';\n"
+        "                    notch.style.borderRadius = '1px';\n"
+        "                    notch.style.pointerEvents = 'none';\n"
+        "                    const yPos = i * notchSpacing;\n"
+        "                    const offsetFromCenter = i - centerIndex;\n"
+        "                    if (offsetFromCenter === 0) {\n"
+        "                        notch.style.width = '22px';\n"
+        "                        notch.style.height = '3px';\n"
+        "                        notch.style.left = (centerX - 11) + 'px';\n"
+        "                        notch.style.backgroundColor = 'rgba(255,215,0,0.9)';\n"
+        "                        notch.style.boxShadow = '0 0 4px rgba(255,215,0,0.5)';\n"
+        "                    } else if (Math.abs(offsetFromCenter) % 5 === 0) {\n"
+        "                        notch.style.width = '18px';\n"
+        "                        notch.style.height = '2px';\n"
+        "                        notch.style.left = (centerX - 9) + 'px';\n"
+        "                        notch.style.backgroundColor = 'rgba(255,215,150,0.8)';\n"
+        "                    } else {\n"
+        "                        notch.style.width = '10px';\n"
+        "                        notch.style.height = '1.5px';\n"
+        "                        notch.style.left = (centerX - 5) + 'px';\n"
+        "                        notch.style.backgroundColor = 'rgba(255,235,200,0.6)';\n"
+        "                    }\n"
+        "                    notch.style.top = yPos + 'px';\n"
+        "                    track.appendChild(notch);\n"
+        "                }\n"
+        "                track.style.height = containerHeight + 'px';\n"
+        "            }\n"
+        "\n"
+        "            function setupPageScrolling() {\n"
+        "                const container = document.getElementById('pageSliderContainer');\n"
+        "                const track = document.getElementById('pageTrack');\n"
+        "                const overlay = document.getElementById('pageScrollOverlay');\n"
+        "                if (!container || !track) return;\n"
+        "                function getPageFromScroll(scrollY) { const containerHeight=container.offsetHeight,centerY=containerHeight/2,progress=(-scrollY+centerY)/containerHeight,clamped=Math.max(0,Math.min(1,progress)); return Math.floor(clamped*(currentTotalPages-1))+1; }\n"
+        "                function updatePageFromScroll(scrollY) { if(!pageScrollDragging)return; const pageNum=getPageFromScroll(scrollY); updatePageDisplay(pageNum); const $magazine=$('#magazine'); if($magazine&&$magazine.turn)$magazine.turn('page',pageNum); }\n"
+        "                function setTrackPosition(pageNum) { if(!track||!container)return; const progress=(pageNum-1)/(currentTotalPages-1),containerHeight=container.offsetHeight,centerY=containerHeight/2,scrollY=-(progress*containerHeight)+centerY; track.style.transform='translateY('+scrollY+'px)'; }\n"
+        "                function startDrag(){ pageScrollDragging=true; showOverlay(2000); container.style.cursor='grabbing'; if(hideTimeout)clearTimeout(hideTimeout); if(activeTimeout)clearTimeout(activeTimeout); }\n"
+        "                function endDrag(){ pageScrollDragging=false; container.style.cursor='grab'; const scroll=parseFloat((track.style.transform||'').match(/translateY\\(([^)]+)/)?.[1]||0),pageNum=getPageFromScroll(scroll); setTrackPosition(pageNum); updatePageDisplay(pageNum); if(hideTimeout)clearTimeout(hideTimeout); hideTimeout=setTimeout(function(){ const o=document.getElementById('pageScrollOverlay'); if(o&&!pageScrollDragging)o.style.opacity='0'; },2000); if(activeTimeout)clearTimeout(activeTimeout); activeTimeout=setTimeout(function(){ const d=document.getElementById('pageDisplayCenter'); if(d&&!pageScrollDragging)d.style.opacity='0'; },2000); }\n"
+        "                container.addEventListener('mousedown',function(e){ e.preventDefault(); startDrag(); pageTrackStartY=e.clientY; const transform=track.style.transform; pageTrackStartScroll=transform&&transform.includes('translateY')?parseFloat(transform.match(/translateY\\(([^)]+)/)[1]):0; updatePageDisplay(getPageFromScroll(pageTrackStartScroll)); });\n"
+        "                document.addEventListener('mousemove',function(e){ if(!pageScrollDragging)return; e.preventDefault(); const delta=e.clientY-pageTrackStartY,newScroll=pageTrackStartScroll+delta; track.style.transform='translateY('+newScroll+'px)'; updatePageFromScroll(newScroll); });\n"
+        "                document.addEventListener('mouseup',function(){ if(pageScrollDragging)endDrag(); });\n"
+        "                container.addEventListener('touchstart',function(e){ e.preventDefault(); startDrag(); pageTrackStartY=e.touches[0].clientY; const transform=track.style.transform; pageTrackStartScroll=transform&&transform.includes('translateY')?parseFloat(transform.match(/translateY\\(([^)]+)/)[1]):0; updatePageDisplay(getPageFromScroll(pageTrackStartScroll)); },{passive:false});\n"
+        "                container.addEventListener('touchmove',function(e){ if(!pageScrollDragging)return; e.preventDefault(); const delta=e.touches[0].clientY-pageTrackStartY,newScroll=pageTrackStartScroll+delta; track.style.transform='translateY('+newScroll+'px)'; updatePageFromScroll(newScroll); },{passive:false});\n"
+        "                container.addEventListener('touchend',function(e){ if(pageScrollDragging)endDrag(); e.preventDefault(); });\n"
+        "                const $magazine=$('#magazine'); if($magazine&&$magazine.turn){ $magazine.bind('turned',function(e,page){ if(!pageScrollDragging){ setTrackPosition(page); updatePageDisplay(page); } }); }\n"
+        "                const savedPage=getSavedPage();\n"
+        "                setTimeout(function(){ createPageNotches(); setTrackPosition(savedPage); updatePageDisplay(savedPage); if(overlay)overlay.style.opacity='1'; showOverlay(3000); showDisplay(3000); },100);\n"
+        "                setTimeout(function(){ const $magazine=$('#magazine'); if($magazine&&$magazine.turn)$magazine.turn('page',savedPage); },300);\n"
+        "            }\n"
+        "\n"
+        "            function init(){\n"
+        "                createScrollOverlay();\n"
+        "                let attempts=0;\n"
+        "                const interval=setInterval(function(){ attempts++; const $magazine=$('#magazine'); if(($magazine&&$magazine.turn&&typeof $magazine.turn('page')!=='undefined')||attempts>40){ clearInterval(interval); setTimeout(setupPageScrolling,200); } },100);\n"
+        "            }\n"
+        "            if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init); else init();\n"
+        "        })();\n"
+        "    </script>\n"
+        "    <script>\n"
+        "        (function fixiOSHeight() {\n"
+        "            if(/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)){\n"
+        "                function adjustHeight(){ const vh=window.visualViewport?window.visualViewport.height:window.innerHeight; const magazine=document.getElementById('magazine'); if(magazine){ magazine.style.height=vh+'px'; magazine.style.top='0'; magazine.style.position='absolute'; } document.body.style.margin='0'; document.body.style.padding='0'; document.body.style.top='0'; document.body.style.position='fixed'; document.documentElement.style.margin='0'; document.documentElement.style.padding='0'; document.documentElement.style.top='0'; const slider=document.getElementById('pageSliderContainer'),ribbon=document.querySelector('.vertical-ribbon-base'),overlay=document.getElementById('pageScrollOverlay'); if(slider){ slider.style.height=(vh*0.85)+'px'; slider.style.maxHeight=(vh*0.85)+'px'; slider.style.top='auto'; slider.style.bottom='auto'; } if(ribbon){ ribbon.style.height=(vh*0.85)+'px'; ribbon.style.maxHeight=(vh*0.85)+'px'; } if(overlay){ overlay.style.top='0'; overlay.style.bottom='0'; } setTimeout(function(){ if(typeof createPageNotches==='function')createPageNotches(); if(typeof setTrackPosition==='function'&&window.currentPageNumber)setTrackPosition(window.currentPageNumber); },50); }\n"
+        "                adjustHeight(); window.visualViewport?.addEventListener('resize',adjustHeight); window.addEventListener('resize',adjustHeight); window.addEventListener('orientationchange',function(){ setTimeout(adjustHeight,50); }); setTimeout(adjustHeight,100);\n"
+        "            }\n"
+        "        })();\n"
+        "    </script>\n"
+        "    <script>\n"
+        "        (function(){\n"
+        "            let wheelTimeout=null,lastScrollTime=0,isScrolling=false; const scrollThrottle=80;\n"
+        "            function getPageFromScroll(scrollY){ const container=document.getElementById('pageSliderContainer'); if(!container)return 1; const containerHeight=container.offsetHeight,centerY=containerHeight/2,progress=(-scrollY+centerY)/containerHeight,clamped=Math.max(0,Math.min(1,progress)); return Math.floor(clamped*("
+        + str(page_count_num)
+        + "-1))+1; }\n"
+        "            function setTrackPosition(pageNum){ const track=document.getElementById('pageTrack'),container=document.getElementById('pageSliderContainer'); if(!track||!container)return; const progress=(pageNum-1)/("
+        + str(page_count_num)
+        + "-1),containerHeight=container.offsetHeight,centerY=containerHeight/2,scrollY=-(progress*containerHeight)+centerY; track.style.transform='translateY('+scrollY+'px)'; }\n"
+        '            function updatePageDisplayWithoutSave(pageNum){ const display=document.getElementById(\'pageDisplayCenter\'); if(display){ display.innerHTML=\'<span style="font-family:monospace;font-style:normal;font-weight:bold;"></span>\' + pageNum + \'/\' + '
+        + str(page_count_num)
+        + '; } }\n'
+        '            function savePageAndUpdateDisplay(pageNum){ const display=document.getElementById(\'pageDisplayCenter\'); if(display){ display.innerHTML=\'<span style="font-family:monospace;font-style:normal;font-weight:bold;"></span>\' + pageNum + \'/\' + '
+        + str(page_count_num)
+        + "; localStorage.setItem('flipbook_last_page_'+title,pageNum); } }\n"
+        "            function handleWheel(e){ if(window.pageScrollDragging)return; const container=document.getElementById('pageSliderContainer'),track=document.getElementById('pageTrack'); if(!container||!track)return; const now=Date.now(); if(now-lastScrollTime<scrollThrottle)return; lastScrollTime=now; e.preventDefault(); const overlay=document.getElementById('pageScrollOverlay'),display=document.getElementById('pageDisplayCenter'); if(overlay)overlay.style.opacity='1'; if(display)display.style.opacity='1'; if(window.wheelHideTimeout)clearTimeout(window.wheelHideTimeout); if(window.wheelDisplayTimeout)clearTimeout(window.wheelDisplayTimeout); window.wheelHideTimeout=setTimeout(function(){ if(overlay&&!window.pageScrollDragging&&!isScrolling)overlay.style.opacity='0'; },1500); window.wheelDisplayTimeout=setTimeout(function(){ if(display&&!window.pageScrollDragging&&!isScrolling)display.style.opacity='0'; },1500); const currentScroll=parseFloat((track.style.transform||'').match(/translateY\\(([^)]+)/)?.[1]||0),sensitivity=1.5,delta=e.deltaY*sensitivity; let newScroll=currentScroll+delta; const containerHeight=container.offsetHeight,centerY=containerHeight/2,minScroll=-centerY,maxScroll=containerHeight-centerY; newScroll=Math.max(minScroll,Math.min(maxScroll,newScroll)); track.style.transform='translateY('+newScroll+'px)'; const pageNum=getPageFromScroll(newScroll); updatePageDisplayWithoutSave(pageNum); const $magazine=$('#magazine'); if($magazine&&$magazine.turn)$magazine.turn('page',pageNum); if(wheelTimeout)clearTimeout(wheelTimeout); wheelTimeout=setTimeout(function(){ isScrolling=true; const finalScroll=parseFloat((track.style.transform||'').match(/translateY\\(([^)]+)/)?.[1]||0),finalPage=getPageFromScroll(finalScroll); setTrackPosition(finalPage); savePageAndUpdateDisplay(finalPage); const $magazine=$('#magazine'); if($magazine&&$magazine.turn)$magazine.turn('page',finalPage); setTimeout(function(){ isScrolling=false; },200); },100); }\n"
+        "            function initWheelScrolling(){ window.currentTotalPages="
+        + str(page_count_num)
+        + "; window.pageScrollDragging=false; window.addEventListener('wheel',handleWheel,{passive:false}); }\n"
+        "            if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initWheelScrolling); else initWheelScrolling();\n"
+        "        })();\n"
+        "    </script>\n"
+        "</body>\n"
+        "</html>"
+    )
+
+
+def create_zip_archive(source_dir: Path, zip_path: Path) -> None:
+    if zip_path.exists():
+        zip_path.unlink()
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for file_path in sorted(source_dir.rglob("*")):
+            if file_path.is_file():
+                zf.write(file_path, arcname=str(file_path.relative_to(source_dir)))
+
+
+def upload_release_asset(repo: str, tag: str, release_title: str, notes: str, zip_path: Path) -> str:
+    if not shutil.which("gh"):
+        raise RuntimeError("GitHub CLI ('gh') is required to create/upload release assets.")
+
+    view_res = subprocess.run(
+        ["gh", "release", "view", tag, "--repo", repo],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+    if view_res.returncode != 0:
+        subprocess.run(
+            [
+                "gh",
+                "release",
+                "create",
+                tag,
+                str(zip_path),
+                "--repo",
+                repo,
+                "--title",
+                release_title[:250],
+                "--notes",
+                notes,
+            ],
+            check=True,
+        )
+    else:
+        subprocess.run(
+            [
+                "gh",
+                "release",
+                "upload",
+                tag,
+                str(zip_path),
+                "--repo",
+                repo,
+                "--clobber",
+            ],
+            check=True,
+        )
+
+    return f"https://github.com/{repo}/releases/download/{tag}/{zip_path.name}"
+
+
+def update_catalog_json(catalog_path: Path, entry: dict) -> None:
+    wrapper_mode = False
+    items = []
+
+    if catalog_path.exists():
+        raw = catalog_path.read_text(encoding="utf-8").strip()
+        if raw:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and isinstance(parsed.get("history"), list):
+                wrapper_mode = True
+                items = parsed["history"]
+            elif isinstance(parsed, list):
+                items = parsed
+            else:
+                raise RuntimeError(f"Unsupported JSON structure in {catalog_path}")
+
+    deduped = [x for x in items if not (isinstance(x, dict) and x.get("id") == entry["id"])]
+    deduped.insert(0, entry)
+
+    output_obj = {"success": True, "history": deduped} if wrapper_mode else deduped
+    catalog_path.write_text(json.dumps(output_obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Convert PDF or CBZ URL into flipbook ZIP release and update JSON.")
+    parser.add_argument("--url", required=True, help="Public PDF or CBZ URL")
+    parser.add_argument("--title", default="", help="Optional display title")
+    parser.add_argument("--format", default="auto", choices=["auto", "pdf", "cbz"], help="Source format")
+    parser.add_argument("--domain", default=os.environ.get("DOMAIN_NAME", ""), help="Optional domain for OG tags")
+    parser.add_argument("--catalog", default="magazines.json", help="Path to catalog JSON file")
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="owner/repo for GitHub Releases")
+    parser.add_argument("--skip-release", action="store_true", help="Build ZIP locally without calling gh release")
+    parser.add_argument("--keep-dir", default="", help="Optional output folder to copy extracted flipbook files into")
+    args = parser.parse_args()
+
+    source_url = args.url.strip()
+    if not source_url.startswith(("http://", "https://")):
+        raise RuntimeError("URL must start with http:// or https://")
+
+    display_title = args.title.strip() or infer_title_from_url(source_url)
+    pdf_name = sanitize_pdf_name(display_title)
+    slug = make_slug(pdf_name)
+    cache_key = hashlib.md5(source_url.encode("utf-8")).hexdigest()
+
+    with tempfile.TemporaryDirectory() as tmp_root_str:
+        tmp_root = Path(tmp_root_str)
+        download_path = tmp_root / "input_archive"
+        flipbook_dir = tmp_root / f"flipbook_{cache_key}"
+        flipbook_dir.mkdir(parents=True, exist_ok=True)
+
+        print(f"Downloading source: {source_url}", flush=True)
+        magic = download_file(source_url, download_path)
+        fmt = detect_format(source_url, args.format, magic)
+        print(f"Detected format: {fmt.upper()}", flush=True)
+
+        if fmt == "pdf":
+            page_count = render_pdf_to_pages(download_path, flipbook_dir, pdf_name)
+        else:
+            page_count = extract_cbz_to_pages(download_path, flipbook_dir, pdf_name)
+
+        print(f"Rendered/extracted {page_count} page(s)", flush=True)
+
+        first_page_png = flipbook_dir / f"{pdf_name}_page_1.png"
+        cover_url = DEFAULT_PLACEHOLDER_COVER
+        if args.repo and first_page_png.exists():
+            cover_url = f"https://raw.githubusercontent.com/{args.repo}/refs/heads/main/flipbooks/{slug}/{pdf_name}_page_1.png"
+
+        html_content = generate_flipbook_html(
+            title=pdf_name,
+            page_count=page_count,
+            thumbnail_url=cover_url,
+            cache_key=cache_key,
+            domain=args.domain.strip(),
+        )
+        (flipbook_dir / f"{pdf_name}_flipbook.html").write_text(html_content, encoding="utf-8")
+        (flipbook_dir / "index.html").write_text(html_content, encoding="utf-8")
+
+        if args.keep_dir:
+            target_keep = Path(args.keep_dir)
+            if target_keep.exists():
+                shutil.rmtree(target_keep)
+            shutil.copytree(flipbook_dir, target_keep)
+
+        zip_filename = f"flipbook_{cache_key}.zip"
+        zip_path = tmp_root / zip_filename
+        create_zip_archive(flipbook_dir, zip_path)
+        print(f"Packaged ZIP: {zip_path.name} ({zip_path.stat().st_size} bytes)", flush=True)
+
+        tag = f"flipbook-{slug}-{cache_key[:10]}"
+        if args.skip_release:
+            zip_url = f"https://github.com/{args.repo or 'owner/repo'}/releases/download/{tag}/{zip_filename}"
+        else:
+            if not args.repo:
+                raise RuntimeError("--repo or GITHUB_REPOSITORY is required for GitHub Release upload.")
+            zip_url = upload_release_asset(
+                repo=args.repo,
+                tag=tag,
+                release_title=f"{display_title} ({page_count}p)",
+                notes=f"Format: {fmt.upper()}\nSource URL: {source_url}",
+                zip_path=zip_path,
+            )
+
+        now_dt = datetime.now(timezone.utc)
+        entry = {
+            "id": cache_key,
+            "title": pdf_name,
+            "format": fmt,
+            "page_count": page_count,
+            "created_at": now_dt.isoformat(),
+            "timestamp": int(now_dt.timestamp()),
+            "html_url": f"flipbooks/{slug}/{pdf_name}_flipbook.html",
+            "zip_url": zip_url,
+            "cover_url": cover_url,
+            "release_tag": tag,
+            "source": "url",
+            "source_url": source_url,
+            "original_name": display_title,
+            "display_title": display_title,
+        }
+
+        update_catalog_json(Path(args.catalog), entry)
+        print(f"Updated {args.catalog} with ID {cache_key} ({zip_url})", flush=True)
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)
