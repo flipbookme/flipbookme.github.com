@@ -188,12 +188,19 @@
         .btn-secondary:hover { background: rgba(255,255,255,0.2); }
 
         /* Progress */
-        .progress-container { margin-top: 20px; display: none; }
+        .progress-container {
+            margin-top: 20px;
+            display: none;
+            padding: 16px;
+            border-radius: 14px;
+            background: rgba(0,0,0,0.3);
+            border: 1px solid rgba(255,255,255,0.08);
+        }
         .progress-bar {
             width: 100%;
-            height: 6px;
+            height: 8px;
             background: rgba(255,255,255,0.1);
-            border-radius: 3px;
+            border-radius: 4px;
             overflow: hidden;
         }
         .progress-fill {
@@ -201,13 +208,25 @@
             background: linear-gradient(90deg, #667eea, #764ba2);
             width: 0%;
             transition: width 0.3s ease;
-            border-radius: 3px;
+            border-radius: 4px;
+        }
+        .progress-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-top: 10px;
+            font-size: 13px;
+            color: #cbd5e1;
+            flex-wrap: wrap;
         }
         .progress-text {
-            text-align: center;
-            margin-top: 10px;
-            font-size: 14px;
-            color: #aaa;
+            font-weight: 600;
+            color: #e2e8f0;
+        }
+        .progress-elapsed {
+            color: #a5b4fc;
+            font-variant-numeric: tabular-nums;
         }
 
         /* Logs */
@@ -339,19 +358,19 @@
 <body>
     <div class="container">
         <div class="topbar">
-            <div class="topbar-title">📖 PDF &amp; CBZ to FlipBook — Workflow Dispatcher</div>
+            <div class="topbar-title">📖 PDF &amp; CBZ to FlipBook</div>
             <a href="/" class="back-link">← Back to Bookshelf</a>
         </div>
 
         <div class="card">
-            <h2>📄 Upload PDF or CBZ / Enter URL</h2>
+            <h2>📄 Convert PDF or CBZ</h2>
 
             <!-- Drop Zone for File Selection -->
             <div class="drop-zone" id="dropZone">
                 <div class="icon">📖</div>
                 <h3>Drag &amp; Drop PDF or CBZ Here</h3>
-                <p>or click to select a .pdf or .cbz file (fills title &amp; format; paste or host a public URL below for GitHub Actions)</p>
-                <p style="font-size: 12px; margin-top: 10px;">GitHub Actions processes PDF or CBZ archives and uploads ZIPs to GitHub Releases</p>
+                <p>or click to choose a .pdf or .cbz file to fill the title and format</p>
+                <p style="font-size: 12px; margin-top: 10px;">Enter a public URL below to build your flipbook</p>
             </div>
 
             <div class="file-info" id="fileInfo">
@@ -361,7 +380,7 @@
 
             <!-- OR Divider -->
             <div class="divider">
-                <span>SOURCE URL &amp; METADATA</span>
+                <span>SOURCE URL &amp; DETAILS</span>
             </div>
 
             <!-- URL, Format & Optional Title Input Section -->
@@ -371,15 +390,15 @@
 
                 <label class="field-label" for="formatSelect">Source Format <span id="detectedFormatBadge" class="format-badge">AUTO</span></label>
                 <select id="formatSelect" class="format-select">
-                    <option value="auto" selected>Auto-detect from URL / file</option>
+                    <option value="auto" selected>Auto-detect from URL or file</option>
                     <option value="pdf">PDF (.pdf)</option>
                     <option value="cbz">CBZ Comic Archive (.cbz)</option>
                 </select>
 
                 <label class="field-label" for="titleInput">Custom Title (optional)</label>
-                <input type="text" id="titleInput" class="url-input" placeholder="Leave blank to derive from filename">
+                <input type="text" id="titleInput" class="url-input" placeholder="Leave blank to use filename">
 
-                <div class="url-hint">Dispatches via Netlify Function (<code>/api/dispatch</code>) using server-side <code>.env</code> credentials.</div>
+                <div class="url-hint">Supports public .pdf and .cbz links. Larger books can take several minutes to process.</div>
             </div>
 
             <div class="btn-group">
@@ -389,15 +408,18 @@
 
             <div class="progress-container" id="progressContainer">
                 <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
-                <div class="progress-text" id="progressText">Preparing...</div>
+                <div class="progress-meta">
+                    <div class="progress-text" id="progressText">Preparing...</div>
+                    <div class="progress-elapsed" id="progressElapsed">Elapsed: 0m 00s</div>
+                </div>
             </div>
 
             <div class="log-area" id="logArea">
-                <div class="log-line log-info">✨ Ready! Enter a public PDF or CBZ URL, or drop a .pdf / .cbz file to grab its name</div>
+                <div class="log-line log-info">✨ Ready! Enter a public PDF or CBZ URL to start a conversion.</div>
             </div>
 
             <div class="result-area" id="resultArea">
-                <h3 style="margin-bottom: 15px;">🚀 Workflow Dispatched!</h3>
+                <h3 style="margin-bottom: 15px;" id="resultHeading">🚀 Conversion Started</h3>
                 <div class="result-links" id="resultLinks"></div>
             </div>
         </div>
@@ -418,9 +440,9 @@
 
         <div class="card">
             <h2>🔌 API Access</h2>
-            <p>Trigger PDF or CBZ builds through your Netlify serverless function without exposing tokens in client HTML:</p>
+            <p>Submit conversions programmatically via HTTP POST:</p>
             <div class="api-section">
-                <strong>Dispatch Workflow via POST (PDF or CBZ):</strong>
+                <strong>Convert via POST:</strong>
                 <div class="code-block" id="dispatchExample"></div>
                 <strong>Expected Response:</strong>
                 <div class="code-block" id="dispatchResponseExample"></div>
@@ -430,19 +452,24 @@
         </div>
 
         <div class="footer">
-            Powered by Turn.js + GitHub Actions + Netlify Functions<br>
+            Interactive FlipBook Studio<br>
             <a href="/">📚 Bookshelf</a> |
-            <a href="/upload">⬆️ Upload Page</a> |
-            <a href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json" target="_blank">📄 magazines.json</a>
+            <a href="/upload">⬆️ Convert</a> |
+            <a href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json" target="_blank">📄 Catalog JSON</a>
         </div>
     </div>
 
     <script>
         const CATALOG_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json';
+        const PROGRESS_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazin-progress.json';
         const PLACEHOLDER_IMG = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/123x180.png';
 
         let currentFile = null;
         let isProcessing = false;
+        let pollTimer = null;
+        let elapsedTimer = null;
+        let jobStartedAt = null;
+        let lastProgressMessage = '';
 
         function detectFormatFromNameOrUrl(value) {
             const cleaned = String(value || '').split('?')[0].split('#')[0].toLowerCase().trim();
@@ -499,6 +526,29 @@
             return 'N/A';
         }
 
+        function formatElapsed(ms) {
+            const totalSec = Math.max(0, Math.floor(ms / 1000));
+            const mins = Math.floor(totalSec / 60);
+            const secs = totalSec % 60;
+            return `${mins}m ${String(secs).padStart(2, '0')}s`;
+        }
+
+        function updateElapsedLabel() {
+            if (!jobStartedAt) return;
+            document.getElementById('progressElapsed').textContent = `Elapsed: ${formatElapsed(Date.now() - jobStartedAt)}`;
+        }
+
+        function stopTrackingTimers() {
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+            if (elapsedTimer) {
+                clearInterval(elapsedTimer);
+                elapsedTimer = null;
+            }
+        }
+
         function escapeHtml(text) {
             const div = document.createElement('div');
             div.textContent = text || '';
@@ -513,25 +563,45 @@
         function showDispatchResult(result, sourceUrl, formatUsed) {
             const resultLinks = document.getElementById('resultLinks');
             const fmtLabel = formatUsed && formatUsed !== 'auto' ? ` (${formatUsed.toUpperCase()})` : '';
+            document.getElementById('resultHeading').textContent = '🚀 Conversion Started';
             resultLinks.innerHTML = `
                 <a href="${escapeHtml(sourceUrl)}" class="result-link" target="_blank" rel="noopener noreferrer">📄 Source${escapeHtml(fmtLabel)}</a>
                 <a href="/" class="result-link">📚 View Bookshelf</a>
             `;
             document.getElementById('resultArea').classList.add('show');
-            addLog(`✅ Dispatched ${result.workflow || 'workflow'}${fmtLabel} on branch ${result.ref || 'main'}`, 'success');
+            addLog(`Queued conversion${fmtLabel} — tracking live progress...`, 'success');
+        }
+
+        function showCompletedResult(entry, sourceUrl) {
+            const resultLinks = document.getElementById('resultLinks');
+            const links = [];
+            if (entry && entry.html_url) {
+                links.push(`<a href="${escapeHtml(entry.html_url)}" class="result-link" target="_blank" rel="noopener noreferrer">📖 Open Flipbook</a>`);
+            }
+            if (entry && entry.zip_url) {
+                links.push(`<a href="${escapeHtml(entry.zip_url)}" class="result-link" target="_blank" rel="noopener noreferrer">📦 Download ZIP</a>`);
+            }
+            links.push(`<a href="/" class="result-link">📚 View Bookshelf</a>`);
+            if (sourceUrl) {
+                links.push(`<a href="${escapeHtml(sourceUrl)}" class="result-link" target="_blank" rel="noopener noreferrer">📄 Source</a>`);
+            }
+            document.getElementById('resultHeading').textContent = '✅ Flipbook Ready!';
+            resultLinks.innerHTML = links.join('');
+            document.getElementById('resultArea').classList.add('show');
         }
 
         async function loadHistory() {
             const tbody = document.getElementById('historyBody');
             try {
-                const response = await fetch(CATALOG_JSON_URL, { cache: 'no-store' });
+                const cacheBuster = `${CATALOG_JSON_URL}${CATALOG_JSON_URL.includes('?') ? '&' : '?'}t=${Date.now()}`;
+                const response = await fetch(cacheBuster, { cache: 'no-store' });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const data = await response.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.history) ? data.history : []);
 
                 if (items.length === 0) {
-                    tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No flipbooks yet. Trigger your first PDF or CBZ build above!</td></tr>';
-                    return;
+                    tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No flipbooks yet. Start your first PDF or CBZ conversion above!</td></tr>';
+                    return items;
                 }
 
                 tbody.innerHTML = items.map(item => {
@@ -560,10 +630,96 @@
                         </tr>
                     `;
                 }).join('');
+                return items;
             } catch (error) {
                 console.error('Failed to load catalog:', error);
                 tbody.innerHTML = `<tr class="empty-row"><td colspan="5">Could not load catalog (${escapeHtml(error.message)})</td></tr>`;
+                return [];
             }
+        }
+
+        async function pollConversionProgress(jobId, sourceUrl, progressUrl, startedAtMs) {
+            const progressFill = document.getElementById('progressFill');
+            const progressText = document.getElementById('progressText');
+            const targetProgressUrl = progressUrl || PROGRESS_JSON_URL;
+
+            try {
+                const url = `${targetProgressUrl}${targetProgressUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
+                const res = await fetch(url, { cache: 'no-store' });
+                if (res.ok) {
+                    const progressMap = await res.json();
+                    const entry = progressMap && typeof progressMap === 'object' ? progressMap[jobId] : null;
+                    if (entry && typeof entry === 'object') {
+                        const updatedTime = entry.updated_at ? Date.parse(entry.updated_at) : 0;
+                        // Ignore stale progress entries from an older run of the same URL before this job started
+                        if (!updatedTime || updatedTime >= startedAtMs - 15000) {
+                            const pct = Math.max(5, Math.min(100, Number(entry.percent || 10)));
+                            const msg = entry.message || `Stage: ${entry.stage || 'processing'}`;
+                            progressFill.style.width = `${pct}%`;
+                            progressText.textContent = `${msg} (${pct}%)`;
+
+                            if (msg !== lastProgressMessage) {
+                                lastProgressMessage = msg;
+                                addLog(`${msg} (${pct}%)`, entry.status === 'failed' ? 'error' : 'info');
+                            }
+
+                            if (entry.status === 'failed') {
+                                stopTrackingTimers();
+                                isProcessing = false;
+                                updateConvertButtonState();
+                                progressFill.style.width = '100%';
+                                progressText.textContent = `❌ Failed: ${msg}`;
+                                addLog(`❌ Conversion failed: ${msg}`, 'error');
+                                return;
+                            }
+
+                            if (entry.status === 'completed') {
+                                stopTrackingTimers();
+                                isProcessing = false;
+                                updateConvertButtonState();
+                                progressFill.style.width = '100%';
+                                progressText.textContent = `✅ ${msg}`;
+                                const catalogItems = await loadHistory();
+                                const catalogMatch = catalogItems.find(it => it && it.id === jobId) || entry;
+                                showCompletedResult(catalogMatch, sourceUrl);
+                                addLog('✅ Flipbook conversion complete!', 'success');
+                                return;
+                            }
+                        }
+                    }
+                }
+            } catch {
+                // Transient fetch errors while polling are ignored and retried on next tick
+            }
+
+            // Fallback check in catalog JSON in case progress file was skipped or pruned
+            try {
+                const catalogItems = await loadHistory();
+                const match = catalogItems.find(it => it && (it.id === jobId || (it.source_url === sourceUrl && it.timestamp && it.timestamp * 1000 >= startedAtMs - 10000)));
+                if (match) {
+                    stopTrackingTimers();
+                    isProcessing = false;
+                    updateConvertButtonState();
+                    progressFill.style.width = '100%';
+                    progressText.textContent = '✅ Flipbook completed and added to catalog!';
+                    showCompletedResult(match, sourceUrl);
+                    addLog('✅ Flipbook appeared in catalog!', 'success');
+                }
+            } catch {
+                // Ignore catalog poll error and retry
+            }
+        }
+
+        function startTrackingJob(jobId, sourceUrl, progressUrl) {
+            stopTrackingTimers();
+            jobStartedAt = Date.now();
+            lastProgressMessage = '';
+            updateElapsedLabel();
+            elapsedTimer = setInterval(updateElapsedLabel, 1000);
+            pollConversionProgress(jobId, sourceUrl, progressUrl, jobStartedAt);
+            pollTimer = setInterval(() => {
+                pollConversionProgress(jobId, sourceUrl, progressUrl, jobStartedAt);
+            }, 6000);
         }
 
         async function convertSource() {
@@ -579,6 +735,7 @@
                 return;
             }
 
+            stopTrackingTimers();
             isProcessing = true;
             updateConvertButtonState();
 
@@ -588,9 +745,10 @@
 
             progressContainer.style.display = 'block';
             document.getElementById('resultArea').classList.remove('show');
-            progressFill.style.width = '30%';
-            progressText.textContent = 'Dispatching GitHub Actions workflow...';
-            addLog(`Sending dispatch request (${effectiveFormat.toUpperCase()}) for: ${sourceUrl}`, 'info');
+            progressFill.style.width = '10%';
+            progressText.textContent = 'Submitting conversion request...';
+            document.getElementById('progressElapsed').textContent = 'Elapsed: 0m 00s';
+            addLog(`Submitting ${effectiveFormat.toUpperCase()} conversion for: ${sourceUrl}`, 'info');
 
             try {
                 const response = await fetch('/api/dispatch', {
@@ -610,14 +768,21 @@
                     throw new Error(result.error || `HTTP ${response.status}`);
                 }
 
-                progressFill.style.width = '100%';
-                progressText.textContent = 'Workflow queued on GitHub Actions! Build runs in background.';
+                progressFill.style.width = '15%';
+                progressText.textContent = 'Queued in background — waiting for first progress update...';
                 showDispatchResult(result, sourceUrl, effectiveFormat);
+
+                if (result.id) {
+                    startTrackingJob(result.id, sourceUrl, result.progress_url || PROGRESS_JSON_URL);
+                } else {
+                    isProcessing = false;
+                    updateConvertButtonState();
+                }
             } catch (error) {
+                stopTrackingTimers();
                 progressFill.style.width = '0%';
                 progressText.textContent = `❌ ${error.message}`;
-                addLog(`❌ Dispatch error: ${error.message}`, 'error');
-            } finally {
+                addLog(`❌ Error: ${error.message}`, 'error');
                 isProcessing = false;
                 updateConvertButtonState();
             }
@@ -657,7 +822,7 @@
                 titleInput.value = file.name.replace(/\.(pdf|cbz)$/i, '').replace(/[_-]+/g, ' ').trim();
             }
 
-            addLog(`Selected local ${detected.toUpperCase()} "${file.name}" (${formatFileSize(file.size)}). Paste its public URL below to run the GitHub workflow.`, 'warning');
+            addLog(`Selected local ${detected.toUpperCase()} "${file.name}" (${formatFileSize(file.size)}). Enter its public URL below to convert.`, 'warning');
         }
 
         function handleDrop(e) {
@@ -707,9 +872,8 @@
 
         document.getElementById('dispatchResponseExample').textContent = JSON.stringify({
             success: true,
-            message: 'GitHub Actions workflow dispatched.',
-            workflow: 'convert-pdf.yml',
-            ref: 'main',
+            id: 'a1b2c3d4e5f6...',
+            message: 'Conversion queued.',
             pdf_url: 'https://example.com/comic.cbz',
             format: 'cbz',
             title: 'Issue 01'
@@ -728,8 +892,7 @@
         loadHistory();
         setInterval(loadHistory, 15000);
 
-        addLog('Full PDF & CBZ upload UI ready on /upload', 'success');
-        addLog('🔐 GitHub token stays server-side in Netlify .env / site environment variables', 'info');
+        addLog('Ready to convert PDF or CBZ files.', 'success');
     </script>
 </body>
 </html>
