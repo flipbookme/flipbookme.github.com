@@ -18,6 +18,18 @@ https://flipbook.macosxjs.com
 https://flipbook.macosxjs.com/upload
 ```
 
+```html
+<script type="text/javascript" src="https://cdn.jsdelivr.net/gh/igiteam/pdftoflipbook@main/jquery-1.12.4.min.js"></script>
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/gh/igiteam/pdftoflipbook@main/magazine_turn.js"></script>
+```
+
+```github
+    <script type="text/javascript" src="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/jquery-1.12.4.min.js"></script>
+    <script type="text/javascript" src="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazine_turn.js"></script>
+```
+
+```
+
 ## Screenshots
 
 ![Example Output](https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf-to-flipbook-example.gif)
