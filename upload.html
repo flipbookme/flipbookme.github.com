@@ -29,11 +29,18 @@
             background: rgba(0,0,0,0.3);
             border-radius: 16px;
             border: 1px solid rgba(255,255,255,0.08);
+            flex-wrap: wrap;
         }
         .topbar-title {
             font-size: 20px;
             font-weight: 700;
             color: #fff;
+        }
+        .nav-links {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
         }
         .back-link {
             color: #a5b4fc;
@@ -170,6 +177,7 @@
             display: inline-flex;
             align-items: center;
             gap: 8px;
+            text-decoration: none;
         }
         .btn-primary {
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -227,6 +235,48 @@
         .progress-elapsed {
             color: #a5b4fc;
             font-variant-numeric: tabular-nums;
+        }
+
+        /* Active Jobs Strip */
+        .active-jobs-box {
+            margin-top: 22px;
+            padding: 16px;
+            border-radius: 14px;
+            background: rgba(0,0,0,0.25);
+            border: 1px solid rgba(255,255,255,0.08);
+        }
+        .active-jobs-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+        .active-jobs-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: #e2e8f0;
+        }
+        .active-job-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: rgba(255,255,255,0.04);
+            margin-top: 8px;
+            font-size: 13px;
+            flex-wrap: wrap;
+        }
+        .active-job-title {
+            font-weight: 600;
+            color: #fff;
+        }
+        .active-job-sub {
+            color: #94a3b8;
+            font-size: 12px;
         }
 
         /* Logs */
@@ -359,7 +409,10 @@
     <div class="container">
         <div class="topbar">
             <div class="topbar-title">📖 PDF &amp; CBZ to FlipBook</div>
-            <a href="/" class="back-link">← Back to Bookshelf</a>
+            <div class="nav-links">
+                <a href="/inprogress.html" class="back-link">⏳ In Progress</a>
+                <a href="/" class="back-link">← Back to Bookshelf</a>
+            </div>
         </div>
 
         <div class="card">
@@ -403,6 +456,7 @@
 
             <div class="btn-group">
                 <button class="btn btn-primary" id="convertBtn" disabled>🔄 Convert to FlipBook</button>
+                <a href="/inprogress.html" class="btn btn-secondary">⏳ View In-Progress Queue</a>
                 <button class="btn btn-secondary" id="clearLogsBtn">🗑️ Clear Logs</button>
             </div>
 
@@ -411,6 +465,16 @@
                 <div class="progress-meta">
                     <div class="progress-text" id="progressText">Preparing...</div>
                     <div class="progress-elapsed" id="progressElapsed">Elapsed: 0m 00s</div>
+                </div>
+            </div>
+
+            <div class="active-jobs-box" id="activeJobsBox">
+                <div class="active-jobs-header">
+                    <span class="active-jobs-title">⏳ Tracked Conversions</span>
+                    <a href="/inprogress.html" class="back-link" style="padding: 5px 10px; font-size: 12px;">Open Full Progress View →</a>
+                </div>
+                <div id="activeJobsList">
+                    <div class="active-job-sub">No recent jobs tracked in this browser yet.</div>
                 </div>
             </div>
 
@@ -454,15 +518,18 @@
         <div class="footer">
             Interactive FlipBook Studio<br>
             <a href="/">📚 Bookshelf</a> |
-            <a href="/upload">⬆️ Convert</a> |
+            <a href="/upload.html">⬆️ Convert</a> |
+            <a href="/inprogress.html">⏳ In Progress</a> |
             <a href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json" target="_blank">📄 Catalog JSON</a>
         </div>
     </div>
 
     <script>
         const CATALOG_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazines.json';
-        const PROGRESS_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazin-progress.json';
+        const PROGRESS_DIR_RAW_BASE = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/progress';
+        const LEGACY_PROGRESS_JSON_URL = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/magazin-progress.json';
         const PLACEHOLDER_IMG = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/123x180.png';
+        const TRACKED_JOBS_STORAGE_KEY = 'flipbook_tracked_jobs_v1';
 
         let currentFile = null;
         let isProcessing = false;
@@ -470,6 +537,82 @@
         let elapsedTimer = null;
         let jobStartedAt = null;
         let lastProgressMessage = '';
+
+        function getTrackedJobs() {
+            try {
+                const raw = localStorage.getItem(TRACKED_JOBS_STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch {
+                return [];
+            }
+        }
+
+        function saveTrackedJob(job) {
+            if (!job || !job.id) return;
+            const existing = getTrackedJobs().filter(x => x && x.id !== job.id);
+            existing.unshift({
+                id: job.id,
+                title: job.title || 'Flipbook Issue',
+                source_url: job.source_url || '',
+                format: job.format || 'auto',
+                started_at: job.started_at || Date.now(),
+                status: job.status || 'in_progress',
+                percent: Number(job.percent || 0),
+                message: job.message || 'Queued...',
+                updated_at: job.updated_at || new Date().toISOString()
+            });
+            try {
+                localStorage.setItem(TRACKED_JOBS_STORAGE_KEY, JSON.stringify(existing.slice(0, 25)));
+            } catch {
+                // Ignore storage quota errors
+            }
+            renderTrackedJobsBox();
+        }
+
+        function updateTrackedJob(jobId, patch) {
+            if (!jobId) return;
+            const list = getTrackedJobs();
+            const updated = list.map(item => {
+                if (!item || item.id !== jobId) return item;
+                return Object.assign({}, item, patch);
+            });
+            try {
+                localStorage.setItem(TRACKED_JOBS_STORAGE_KEY, JSON.stringify(updated));
+            } catch {
+                // Ignore storage quota errors
+            }
+            renderTrackedJobsBox();
+        }
+
+        function renderTrackedJobsBox() {
+            const container = document.getElementById('activeJobsList');
+            if (!container) return;
+            const jobs = getTrackedJobs();
+            if (!jobs.length) {
+                container.innerHTML = '<div class="active-job-sub">No recent jobs tracked in this browser yet.</div>';
+                return;
+            }
+            container.innerHTML = jobs.slice(0, 5).map(j => {
+                const statusBadge = j.status === 'completed' ? '✅ Completed' : (j.status === 'failed' ? '❌ Failed' : `⏳ ${j.percent || 0}%`);
+                return `
+                    <div class="active-job-item">
+                        <div>
+                            <div class="active-job-title">${escapeHtml(j.title || j.id)}</div>
+                            <div class="active-job-sub">${escapeHtml(j.message || 'In progress')} · ID: ${escapeHtml(String(j.id).slice(0, 10))}</div>
+                        </div>
+                        <div class="active-job-sub" style="font-weight:700;color:#c7d2fe;">${escapeHtml(statusBadge)}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function buildPerJobProgressUrl(jobId, explicitProgressUrl) {
+            if (explicitProgressUrl && explicitProgressUrl.includes('/progress/')) {
+                return explicitProgressUrl;
+            }
+            return `${PROGRESS_DIR_RAW_BASE}/${encodeURIComponent(jobId)}.json`;
+        }
 
         function detectFormatFromNameOrUrl(value) {
             const cleaned = String(value || '').split('?')[0].split('#')[0].toLowerCase().trim();
@@ -565,6 +708,7 @@
             const fmtLabel = formatUsed && formatUsed !== 'auto' ? ` (${formatUsed.toUpperCase()})` : '';
             document.getElementById('resultHeading').textContent = '🚀 Conversion Started';
             resultLinks.innerHTML = `
+                <a href="/inprogress.html" class="result-link">⏳ Track In Progress</a>
                 <a href="${escapeHtml(sourceUrl)}" class="result-link" target="_blank" rel="noopener noreferrer">📄 Source${escapeHtml(fmtLabel)}</a>
                 <a href="/" class="result-link">📚 View Bookshelf</a>
             `;
@@ -638,53 +782,83 @@
             }
         }
 
+        async function fetchSingleJobProgress(jobId, explicitProgressUrl) {
+            const perJobUrl = buildPerJobProgressUrl(jobId, explicitProgressUrl);
+            try {
+                const res = await fetch(`${perJobUrl}${perJobUrl.includes('?') ? '&' : '?'}t=${Date.now()}`, { cache: 'no-store' });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (json && typeof json === 'object') {
+                        return json[jobId] && typeof json[jobId] === 'object' ? json[jobId] : json;
+                    }
+                }
+            } catch {
+                // Fall back to legacy single-file progress if present
+            }
+
+            try {
+                const legacyRes = await fetch(`${LEGACY_PROGRESS_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
+                if (legacyRes.ok) {
+                    const legacyMap = await legacyRes.json();
+                    if (legacyMap && typeof legacyMap === 'object' && legacyMap[jobId]) {
+                        return legacyMap[jobId];
+                    }
+                }
+            } catch {
+                // Ignore
+            }
+
+            return null;
+        }
+
         async function pollConversionProgress(jobId, sourceUrl, progressUrl, startedAtMs) {
             const progressFill = document.getElementById('progressFill');
             const progressText = document.getElementById('progressText');
-            const targetProgressUrl = progressUrl || PROGRESS_JSON_URL;
 
             try {
-                const url = `${targetProgressUrl}${targetProgressUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
-                const res = await fetch(url, { cache: 'no-store' });
-                if (res.ok) {
-                    const progressMap = await res.json();
-                    const entry = progressMap && typeof progressMap === 'object' ? progressMap[jobId] : null;
-                    if (entry && typeof entry === 'object') {
-                        const updatedTime = entry.updated_at ? Date.parse(entry.updated_at) : 0;
-                        // Ignore stale progress entries from an older run of the same URL before this job started
-                        if (!updatedTime || updatedTime >= startedAtMs - 15000) {
-                            const pct = Math.max(5, Math.min(100, Number(entry.percent || 10)));
-                            const msg = entry.message || `Stage: ${entry.stage || 'processing'}`;
-                            progressFill.style.width = `${pct}%`;
-                            progressText.textContent = `${msg} (${pct}%)`;
+                const entry = await fetchSingleJobProgress(jobId, progressUrl);
+                if (entry && typeof entry === 'object') {
+                    const updatedTime = entry.updated_at ? Date.parse(entry.updated_at) : 0;
+                    if (!updatedTime || updatedTime >= startedAtMs - 15000) {
+                        const pct = Math.max(5, Math.min(100, Number(entry.percent || 10)));
+                        const msg = entry.message || `Stage: ${entry.stage || 'processing'}`;
+                        progressFill.style.width = `${pct}%`;
+                        progressText.textContent = `${msg} (${pct}%)`;
 
-                            if (msg !== lastProgressMessage) {
-                                lastProgressMessage = msg;
-                                addLog(`${msg} (${pct}%)`, entry.status === 'failed' ? 'error' : 'info');
-                            }
+                        updateTrackedJob(jobId, {
+                            title: entry.display_title || entry.title || undefined,
+                            status: entry.status || 'in_progress',
+                            percent: pct,
+                            message: msg,
+                            updated_at: entry.updated_at || new Date().toISOString()
+                        });
 
-                            if (entry.status === 'failed') {
-                                stopTrackingTimers();
-                                isProcessing = false;
-                                updateConvertButtonState();
-                                progressFill.style.width = '100%';
-                                progressText.textContent = `❌ Failed: ${msg}`;
-                                addLog(`❌ Conversion failed: ${msg}`, 'error');
-                                return;
-                            }
+                        if (msg !== lastProgressMessage) {
+                            lastProgressMessage = msg;
+                            addLog(`${msg} (${pct}%)`, entry.status === 'failed' ? 'error' : 'info');
+                        }
 
-                            if (entry.status === 'completed') {
-                                stopTrackingTimers();
-                                isProcessing = false;
-                                updateConvertButtonState();
-                                progressFill.style.width = '100%';
-                                progressText.textContent = `✅ ${msg}`;
-                                const catalogItems = await loadHistory();
-                                const catalogMatch = catalogItems.find(it => it && it.id === jobId) || entry;
-                                showCompletedResult(catalogMatch, sourceUrl);
-                                addLog('✅ Flipbook conversion complete!', 'success');
-                                return;
-                            }
+                        if (entry.status === 'failed') {
+                            stopTrackingTimers();
+                            isProcessing = false;
+                            updateConvertButtonState();
+                            progressFill.style.width = '100%';
+                            progressText.textContent = `❌ Failed: ${msg}`;
+                            addLog(`❌ Conversion failed: ${msg}`, 'error');
+                            return;
+                        }
+
+                        if (entry.status === 'completed') {
+                            stopTrackingTimers();
+                            isProcessing = false;
+                            updateConvertButtonState();
+                            progressFill.style.width = '100%';
+                            progressText.textContent = `✅ ${msg}`;
+                            const catalogItems = await loadHistory();
+                            const catalogMatch = catalogItems.find(it => it && it.id === jobId) || entry;
+                            showCompletedResult(catalogMatch, sourceUrl);
+                            addLog('✅ Flipbook conversion complete!', 'success');
+                            return;
                         }
                     }
                 }
@@ -692,7 +866,6 @@
                 // Transient fetch errors while polling are ignored and retried on next tick
             }
 
-            // Fallback check in catalog JSON in case progress file was skipped or pruned
             try {
                 const catalogItems = await loadHistory();
                 const match = catalogItems.find(it => it && (it.id === jobId || (it.source_url === sourceUrl && it.timestamp && it.timestamp * 1000 >= startedAtMs - 10000)));
@@ -702,6 +875,12 @@
                     updateConvertButtonState();
                     progressFill.style.width = '100%';
                     progressText.textContent = '✅ Flipbook completed and added to catalog!';
+                    updateTrackedJob(jobId, {
+                        status: 'completed',
+                        percent: 100,
+                        message: 'Completed and added to catalog',
+                        updated_at: new Date().toISOString()
+                    });
                     showCompletedResult(match, sourceUrl);
                     addLog('✅ Flipbook appeared in catalog!', 'success');
                 }
@@ -710,10 +889,19 @@
             }
         }
 
-        function startTrackingJob(jobId, sourceUrl, progressUrl) {
+        function startTrackingJob(jobId, sourceUrl, progressUrl, titleHint) {
             stopTrackingTimers();
             jobStartedAt = Date.now();
             lastProgressMessage = '';
+            saveTrackedJob({
+                id: jobId,
+                title: titleHint || 'Flipbook Issue',
+                source_url: sourceUrl,
+                started_at: jobStartedAt,
+                status: 'in_progress',
+                percent: 15,
+                message: 'Queued — waiting for first progress update'
+            });
             updateElapsedLabel();
             elapsedTimer = setInterval(updateElapsedLabel, 1000);
             pollConversionProgress(jobId, sourceUrl, progressUrl, jobStartedAt);
@@ -773,7 +961,9 @@
                 showDispatchResult(result, sourceUrl, effectiveFormat);
 
                 if (result.id) {
-                    startTrackingJob(result.id, sourceUrl, result.progress_url || PROGRESS_JSON_URL);
+                    const jobId = String(result.id).toLowerCase();
+                    const jobProgressUrl = result.progress_url || `${PROGRESS_DIR_RAW_BASE}/${jobId}.json`;
+                    startTrackingJob(jobId, sourceUrl, jobProgressUrl, customTitle || result.title || '');
                 } else {
                     isProcessing = false;
                     updateConvertButtonState();
@@ -889,6 +1079,7 @@
         document.getElementById('clearLogsBtn').addEventListener('click', clearLogs);
 
         updateFormatBadge();
+        renderTrackedJobsBox();
         loadHistory();
         setInterval(loadHistory, 15000);
 
