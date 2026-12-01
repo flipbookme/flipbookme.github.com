@@ -32,7 +32,7 @@ this works online html
 
 the new version should handle both if not check this pls
 
-
+```
 Here is the 1-by-1 list of files to change for magazin-progress.json live tracking across the full pipeline:
 1. convert_flipbook.py
   - Compute cache_key (MD5 of source_url) right up front and write an initial queued / downloading entry to magazin-progress.json.
@@ -52,6 +52,7 @@ Here is the 1-by-1 list of files to change for magazin-progress.json live tracki
 
   - 
 ```
+
 ## Screenshots
 
 ![Example Output](https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf-to-flipbook-example.gif)
