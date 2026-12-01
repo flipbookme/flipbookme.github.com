@@ -32,6 +32,25 @@ this works online html
 
 the new version should handle both if not check this pls
 
+
+Here is the 1-by-1 list of files to change for magazin-progress.json live tracking across the full pipeline:
+1. convert_flipbook.py
+  - Compute cache_key (MD5 of source_url) right up front and write an initial queued / downloading entry to magazin-progress.json.
+  - Update magazin-progress.json periodically during PDF rendering (pdftoppm) and CBZ extraction (current_page, total_pages, percent, stage, message, updated_at), plus after thumbnail/OG generation, ZIP creation, and release upload.
+  - Mark status: "completed" (percent: 100) after updating magazines.json, or status: "failed" with the error message in main()'s except block if anything fails.
+2. .github/workflows/convert-pdf.yml
+  - Commit and push magazin-progress.json right at the start of the job so the UI sees progress immediately instead of waiting 20 minutes.
+  - Run a lightweight background sync loop while convert_flipbook.py runs that checks if magazin-progress.json changed and rebases/pushes only magazin-progress.json on an interval.
+  - In the final commit step, stage magazines.json, flipbookfavs/, and magazin-progress.json together.
+3. dispatch-flipbook.js (your Netlify dispatch function)
+  - Compute and return the id (cache_key MD5 of the URL) along with title, format, and source_url in the 202 JSON response so the frontend knows the exact key to poll in magazin-progress.json.
+4. upload.html
+  - Add a live progress card/banner that activates on form submit and displays elapsed time, stage, message, and percentage (0%–100%).
+  - Poll magazin-progress.json (with cache busting) every few seconds and cross-check magazines.json, stopping on status === "completed" (refreshing the catalog/ready state) or status === "failed" (showing the error).
+5. magazin-progress.json (new file in repo root)
+  - Initialize as {} in the repo (or let the workflow create/update it on main) so fetches from the site/repo succeed cleanly from the first run.
+
+  - 
 ```
 ## Screenshots
 
