@@ -12,6 +12,11 @@ function isValidHttpUrl(raw) {
   }
 }
 
+function normalizeFormat(raw) {
+  const val = String(raw || 'auto').trim().toLowerCase();
+  return val === 'pdf' || val === 'cbz' ? val : 'auto';
+}
+
 function jsonResponse(statusCode, payload) {
   return {
     statusCode,
@@ -54,12 +59,13 @@ exports.handler = async (event) => {
     return jsonResponse(400, { error: 'Invalid JSON body.' });
   }
 
-  const pdfUrl = (body.pdf_url || '').trim();
+  const sourceUrl = (body.source_url || body.pdf_url || '').trim();
   const title = (body.title || '').trim().slice(0, 120);
+  const format = normalizeFormat(body.format);
 
-  if (!isValidHttpUrl(pdfUrl)) {
+  if (!isValidHttpUrl(sourceUrl)) {
     return jsonResponse(400, {
-      error: 'A valid http:// or https:// pdf_url is required.'
+      error: 'A valid http:// or https:// source_url is required.'
     });
   }
 
@@ -82,7 +88,8 @@ exports.handler = async (event) => {
       body: JSON.stringify({
         ref,
         inputs: {
-          pdf_url: pdfUrl,
+          pdf_url: sourceUrl,
+          format,
           title
         }
       })
@@ -94,7 +101,8 @@ exports.handler = async (event) => {
         message: 'GitHub Actions workflow dispatched.',
         workflow: workflowFile,
         ref,
-        pdf_url: pdfUrl,
+        pdf_url: sourceUrl,
+        format,
         title: title || null
       });
     }
