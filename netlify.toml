@@ -23,6 +23,11 @@
   status = 200
   force = true
 
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 404
+
 [[headers]]
   for = "/index.html"
   [headers.values]
