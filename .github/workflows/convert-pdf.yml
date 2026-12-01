@@ -1,0 +1,75 @@
+name: Convert PDF or CBZ to Flipbook
+
+on:
+  workflow_dispatch:
+    inputs:
+      pdf_url:
+        description: 'Public URL of the PDF or CBZ file'
+        required: true
+        type: string
+      format:
+        description: 'Source format (auto, pdf, cbz)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - pdf
+          - cbz
+      title:
+        description: 'Optional display title'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: convert-flipbook-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install poppler-utils and ImageMagick
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils imagemagick
+
+      - name: Run convert_flipbook.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SOURCE_URL: ${{ inputs.pdf_url }}
+          FORMAT: ${{ inputs.format || 'auto' }}
+          CUSTOM_TITLE: ${{ inputs.title }}
+        run: |
+          python3 -u convert_flipbook.py \
+            --url "$SOURCE_URL" \
+            --format "$FORMAT" \
+            --title "$CUSTOM_TITLE" \
+            --catalog "magazines.json"
+
+      - name: Commit updated magazines.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add magazines.json
+          if ! git diff --staged --quiet; then
+            git commit -m "Update magazines.json via flipbook workflow"
+            git fetch origin main
+            git rebase origin/main || (git checkout --ours -- magazines.json && git add magazines.json && git rebase --continue)
+            git push origin main
+          else
+            echo "No changes to magazines.json."
+          fi
