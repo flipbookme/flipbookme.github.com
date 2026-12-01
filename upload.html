@@ -7,7 +7,7 @@
     <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="180x180">
     <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="192x192">
     <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf_flipbook.png" sizes="512x512">
-    <title>PDF to FlipBook - Convert PDF to Interactive Flipbook</title>
+    <title>PDF &amp; CBZ to FlipBook - Convert PDF or CBZ to Interactive Flipbook</title>
     <style>
         *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -114,7 +114,7 @@
             color: #a5b4fc;
             margin-bottom: 8px;
         }
-        .url-input {
+        .url-input, .format-select {
             width: 100%;
             padding: 14px 16px;
             border-radius: 12px;
@@ -125,13 +125,25 @@
             transition: all 0.3s ease;
             margin-bottom: 12px;
         }
-        .url-input:focus {
+        .url-input:focus, .format-select:focus {
             outline: none;
             border-color: #667eea;
             background: rgba(0,0,0,0.5);
         }
         .url-input::placeholder { color: #666; }
         .url-hint { font-size: 12px; color: #888; margin-top: 4px; }
+
+        .format-badge {
+            display: inline-block;
+            margin-left: 8px;
+            padding: 2px 8px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 700;
+            background: rgba(102, 126, 234, 0.25);
+            color: #c7d2fe;
+            border: 1px solid rgba(102, 126, 234, 0.45);
+        }
 
         /* File Info */
         .file-info {
@@ -327,19 +339,19 @@
 <body>
     <div class="container">
         <div class="topbar">
-            <div class="topbar-title">📖 PDF to FlipBook — Workflow Dispatcher</div>
+            <div class="topbar-title">📖 PDF &amp; CBZ to FlipBook — Workflow Dispatcher</div>
             <a href="/" class="back-link">← Back to Bookshelf</a>
         </div>
 
         <div class="card">
-            <h2>📄 Upload PDF or Enter URL</h2>
+            <h2>📄 Upload PDF or CBZ / Enter URL</h2>
 
             <!-- Drop Zone for File Selection -->
             <div class="drop-zone" id="dropZone">
                 <div class="icon">📖</div>
-                <h3>Drag &amp; Drop PDF Here</h3>
-                <p>or click to select a file (fills title; paste or host a public URL below for GitHub Actions)</p>
-                <p style="font-size: 12px; margin-top: 10px;">GitHub Actions downloads public PDF URLs and uploads ZIPs to GitHub Releases</p>
+                <h3>Drag &amp; Drop PDF or CBZ Here</h3>
+                <p>or click to select a .pdf or .cbz file (fills title &amp; format; paste or host a public URL below for GitHub Actions)</p>
+                <p style="font-size: 12px; margin-top: 10px;">GitHub Actions processes PDF or CBZ archives and uploads ZIPs to GitHub Releases</p>
             </div>
 
             <div class="file-info" id="fileInfo">
@@ -349,16 +361,23 @@
 
             <!-- OR Divider -->
             <div class="divider">
-                <span>PDF URL &amp; METADATA</span>
+                <span>SOURCE URL &amp; METADATA</span>
             </div>
 
-            <!-- URL & Optional Title Input Section -->
+            <!-- URL, Format & Optional Title Input Section -->
             <div class="url-section">
-                <label class="field-label" for="pdfUrlInput">Public PDF URL *</label>
-                <input type="url" id="pdfUrlInput" class="url-input" placeholder="https://example.com/document.pdf">
+                <label class="field-label" for="sourceUrlInput">Public PDF or CBZ URL *</label>
+                <input type="url" id="sourceUrlInput" class="url-input" placeholder="https://example.com/magazine.pdf or https://example.com/comic.cbz">
+
+                <label class="field-label" for="formatSelect">Source Format <span id="detectedFormatBadge" class="format-badge">AUTO</span></label>
+                <select id="formatSelect" class="format-select">
+                    <option value="auto" selected>Auto-detect from URL / file</option>
+                    <option value="pdf">PDF (.pdf)</option>
+                    <option value="cbz">CBZ Comic Archive (.cbz)</option>
+                </select>
 
                 <label class="field-label" for="titleInput">Custom Title (optional)</label>
-                <input type="text" id="titleInput" class="url-input" placeholder="Leave blank to derive from PDF filename">
+                <input type="text" id="titleInput" class="url-input" placeholder="Leave blank to derive from filename">
 
                 <div class="url-hint">Dispatches via Netlify Function (<code>/api/dispatch</code>) using server-side <code>.env</code> credentials.</div>
             </div>
@@ -374,7 +393,7 @@
             </div>
 
             <div class="log-area" id="logArea">
-                <div class="log-line log-info">✨ Ready! Enter a public PDF URL or drop a PDF to grab its name</div>
+                <div class="log-line log-info">✨ Ready! Enter a public PDF or CBZ URL, or drop a .pdf / .cbz file to grab its name</div>
             </div>
 
             <div class="result-area" id="resultArea">
@@ -384,7 +403,7 @@
         </div>
 
         <div class="card" id="historyCard">
-            <h2>📋 Converted PDFs</h2>
+            <h2>📋 Converted Issues (PDF &amp; CBZ)</h2>
             <div class="table-wrapper">
                 <table class="data-table">
                     <thead>
@@ -399,9 +418,9 @@
 
         <div class="card">
             <h2>🔌 API Access</h2>
-            <p>Trigger builds through your Netlify serverless function without exposing tokens in client HTML:</p>
+            <p>Trigger PDF or CBZ builds through your Netlify serverless function without exposing tokens in client HTML:</p>
             <div class="api-section">
-                <strong>Dispatch Workflow via POST:</strong>
+                <strong>Dispatch Workflow via POST (PDF or CBZ):</strong>
                 <div class="code-block" id="dispatchExample"></div>
                 <strong>Expected Response:</strong>
                 <div class="code-block" id="dispatchResponseExample"></div>
@@ -423,8 +442,35 @@
         const PLACEHOLDER_IMG = 'https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/123x180.png';
 
         let currentFile = null;
-        let currentPdfUrl = '';
         let isProcessing = false;
+
+        function detectFormatFromNameOrUrl(value) {
+            const cleaned = String(value || '').split('?')[0].split('#')[0].toLowerCase().trim();
+            if (cleaned.endsWith('.cbz')) return 'cbz';
+            if (cleaned.endsWith('.pdf')) return 'pdf';
+            return 'auto';
+        }
+
+        function resolveEffectiveFormat() {
+            const selected = document.getElementById('formatSelect').value;
+            if (selected === 'pdf' || selected === 'cbz') return selected;
+
+            const urlVal = document.getElementById('sourceUrlInput').value.trim();
+            const fromUrl = detectFormatFromNameOrUrl(urlVal);
+            if (fromUrl !== 'auto') return fromUrl;
+
+            if (currentFile) {
+                const fromFile = detectFormatFromNameOrUrl(currentFile.name);
+                if (fromFile !== 'auto') return fromFile;
+            }
+            return 'auto';
+        }
+
+        function updateFormatBadge() {
+            const effective = resolveEffectiveFormat();
+            const badge = document.getElementById('detectedFormatBadge');
+            badge.textContent = effective === 'auto' ? 'AUTO' : effective.toUpperCase();
+        }
 
         function addLog(msg, type = 'info') {
             const logArea = document.getElementById('logArea');
@@ -460,18 +506,19 @@
         }
 
         function updateConvertButtonState() {
-            const urlVal = document.getElementById('pdfUrlInput').value.trim();
+            const urlVal = document.getElementById('sourceUrlInput').value.trim();
             document.getElementById('convertBtn').disabled = isProcessing || !urlVal;
         }
 
-        function showDispatchResult(result, pdfUrl) {
+        function showDispatchResult(result, sourceUrl, formatUsed) {
             const resultLinks = document.getElementById('resultLinks');
+            const fmtLabel = formatUsed && formatUsed !== 'auto' ? ` (${formatUsed.toUpperCase()})` : '';
             resultLinks.innerHTML = `
-                <a href="${escapeHtml(pdfUrl)}" class="result-link" target="_blank" rel="noopener noreferrer">📄 Source PDF</a>
+                <a href="${escapeHtml(sourceUrl)}" class="result-link" target="_blank" rel="noopener noreferrer">📄 Source${escapeHtml(fmtLabel)}</a>
                 <a href="/" class="result-link">📚 View Bookshelf</a>
             `;
             document.getElementById('resultArea').classList.add('show');
-            addLog(`✅ Dispatched ${result.workflow || 'workflow'} on branch ${result.ref || 'main'}`, 'success');
+            addLog(`✅ Dispatched ${result.workflow || 'workflow'}${fmtLabel} on branch ${result.ref || 'main'}`, 'success');
         }
 
         async function loadHistory() {
@@ -483,12 +530,16 @@
                 const items = Array.isArray(data) ? data : (Array.isArray(data.history) ? data.history : []);
 
                 if (items.length === 0) {
-                    tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No flipbooks yet. Trigger your first PDF build above!</td></tr>';
+                    tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No flipbooks yet. Trigger your first PDF or CBZ build above!</td></tr>';
                     return;
                 }
 
                 tbody.innerHTML = items.map(item => {
-                    const title = item.display_title || item.original_name || item.title || 'Untitled Flipbook';
+                    const rawTitle = item.display_title || item.original_name || item.title || 'Untitled Flipbook';
+                    const fmt = (item.format || detectFormatFromNameOrUrl(item.source_url || item.original_name || '') || '').toUpperCase();
+                    const title = fmt && fmt !== 'AUTO' && !rawTitle.toUpperCase().endsWith(`(${fmt})`)
+                        ? `${rawTitle} (${fmt})`
+                        : rawTitle;
                     const cover = item.cover_url || item.thumbnail_url || PLACEHOLDER_IMG;
                     const readerHref = item.html_url || '#';
                     const zipHref = item.zip_url || '#';
@@ -515,14 +566,16 @@
             }
         }
 
-        async function convertPDF() {
+        async function convertSource() {
             if (isProcessing) return;
 
-            const pdfUrl = document.getElementById('pdfUrlInput').value.trim();
+            const sourceUrl = document.getElementById('sourceUrlInput').value.trim();
             const customTitle = document.getElementById('titleInput').value.trim();
+            const selectedFormat = document.getElementById('formatSelect').value;
+            const effectiveFormat = resolveEffectiveFormat();
 
-            if (!pdfUrl) {
-                addLog('Please enter a public PDF URL first', 'error');
+            if (!sourceUrl) {
+                addLog('Please enter a public PDF or CBZ URL first', 'error');
                 return;
             }
 
@@ -537,14 +590,16 @@
             document.getElementById('resultArea').classList.remove('show');
             progressFill.style.width = '30%';
             progressText.textContent = 'Dispatching GitHub Actions workflow...';
-            addLog(`Sending dispatch request for: ${pdfUrl}`, 'info');
+            addLog(`Sending dispatch request (${effectiveFormat.toUpperCase()}) for: ${sourceUrl}`, 'info');
 
             try {
                 const response = await fetch('/api/dispatch', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        pdf_url: pdfUrl,
+                        pdf_url: sourceUrl,
+                        source_url: sourceUrl,
+                        format: selectedFormat,
                         title: customTitle
                     })
                 });
@@ -557,7 +612,7 @@
 
                 progressFill.style.width = '100%';
                 progressText.textContent = 'Workflow queued on GitHub Actions! Build runs in background.';
-                showDispatchResult(result, pdfUrl);
+                showDispatchResult(result, sourceUrl, effectiveFormat);
             } catch (error) {
                 progressFill.style.width = '0%';
                 progressText.textContent = `❌ ${error.message}`;
@@ -568,22 +623,41 @@
             }
         }
 
+        function isSupportedArchiveFile(file) {
+            if (!file) return false;
+            const lower = (file.name || '').toLowerCase();
+            return (
+                file.type === 'application/pdf' ||
+                file.type === 'application/x-cbz' ||
+                file.type === 'application/vnd.comicbook+zip' ||
+                lower.endsWith('.pdf') ||
+                lower.endsWith('.cbz')
+            );
+        }
+
         function applySelectedFile(file) {
-            if (!file || (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf'))) {
-                addLog('Please select a valid PDF file', 'error');
+            if (!isSupportedArchiveFile(file)) {
+                addLog('Please select a valid .pdf or .cbz file', 'error');
                 return;
             }
             currentFile = file;
-            document.getElementById('fileName').textContent = file.name;
+            const detected = detectFormatFromNameOrUrl(file.name);
+            document.getElementById('fileName').textContent = `${file.name} (${detected === 'cbz' ? 'CBZ' : 'PDF'})`;
             document.getElementById('fileSize').textContent = formatFileSize(file.size);
             document.getElementById('fileInfo').classList.add('show');
 
+            const formatSelect = document.getElementById('formatSelect');
+            if (detected !== 'auto') {
+                formatSelect.value = detected;
+            }
+            updateFormatBadge();
+
             const titleInput = document.getElementById('titleInput');
             if (!titleInput.value.trim()) {
-                titleInput.value = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
+                titleInput.value = file.name.replace(/\.(pdf|cbz)$/i, '').replace(/[_-]+/g, ' ').trim();
             }
 
-            addLog(`Selected local file "${file.name}" (${formatFileSize(file.size)}). Paste its public URL below to run the GitHub workflow.`, 'warning');
+            addLog(`Selected local ${detected.toUpperCase()} "${file.name}" (${formatFileSize(file.size)}). Paste its public URL below to run the GitHub workflow.`, 'warning');
         }
 
         function handleDrop(e) {
@@ -608,7 +682,7 @@
         function selectFile() {
             const input = document.createElement('input');
             input.type = 'file';
-            input.accept = 'application/pdf,.pdf';
+            input.accept = 'application/pdf,.pdf,.cbz';
             input.onchange = (e) => {
                 if (e.target.files && e.target.files.length > 0) {
                     applySelectedFile(e.target.files[0]);
@@ -617,25 +691,28 @@
             input.click();
         }
 
-        const pdfUrlInput = document.getElementById('pdfUrlInput');
-        pdfUrlInput.addEventListener('input', function () {
-            currentPdfUrl = this.value.trim();
+        const sourceUrlInput = document.getElementById('sourceUrlInput');
+        sourceUrlInput.addEventListener('input', function () {
             updateConvertButtonState();
+            updateFormatBadge();
         });
+
+        document.getElementById('formatSelect').addEventListener('change', updateFormatBadge);
 
         const origin = window.location.origin;
         document.getElementById('dispatchExample').textContent =
 `curl -X POST ${origin}/api/dispatch \\
   -H "Content-Type: application/json" \\
-  -d '{"pdf_url":"https://example.com/document.pdf","title":"My Magazine"}'`;
+  -d '{"pdf_url":"https://example.com/comic.cbz","format":"cbz","title":"Issue 01"}'`;
 
         document.getElementById('dispatchResponseExample').textContent = JSON.stringify({
             success: true,
             message: 'GitHub Actions workflow dispatched.',
             workflow: 'convert-pdf.yml',
             ref: 'main',
-            pdf_url: 'https://example.com/document.pdf',
-            title: 'My Magazine'
+            pdf_url: 'https://example.com/comic.cbz',
+            format: 'cbz',
+            title: 'Issue 01'
         }, null, 2);
 
         document.getElementById('catalogExample').textContent = CATALOG_JSON_URL;
@@ -644,13 +721,14 @@
         document.getElementById('dropZone').addEventListener('dragleave', handleDragLeave);
         document.getElementById('dropZone').addEventListener('drop', handleDrop);
         document.getElementById('dropZone').addEventListener('click', selectFile);
-        document.getElementById('convertBtn').addEventListener('click', convertPDF);
+        document.getElementById('convertBtn').addEventListener('click', convertSource);
         document.getElementById('clearLogsBtn').addEventListener('click', clearLogs);
 
+        updateFormatBadge();
         loadHistory();
         setInterval(loadHistory, 15000);
 
-        addLog('Full upload UI ready on /upload', 'success');
+        addLog('Full PDF & CBZ upload UI ready on /upload', 'success');
         addLog('🔐 GitHub token stays server-side in Netlify .env / site environment variables', 'info');
     </script>
 </body>
