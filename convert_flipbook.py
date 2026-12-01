@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from datetime import datetime, timezone
@@ -69,6 +70,71 @@ def detect_format(url: str, requested_format: str, magic_bytes: bytes) -> str:
     raise RuntimeError(f"Could not detect PDF or CBZ format from URL or file signature: {url}")
 
 
+def write_progress(
+    progress_path: Path | None,
+    cache_key: str,
+    *,
+    title: str,
+    display_title: str,
+    source_url: str,
+    fmt: str,
+    stage: str,
+    status: str,
+    message: str,
+    percent: int,
+    current_page: int = 0,
+    total_pages: int = 0,
+    extra: dict | None = None,
+) -> None:
+    if not progress_path:
+        return
+
+    try:
+        data: dict = {}
+        if progress_path.exists():
+            raw = progress_path.read_text(encoding="utf-8").strip()
+            if raw:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    data = parsed
+
+        clamped_percent = max(0, min(100, int(percent)))
+        entry: dict = {
+            "id": cache_key,
+            "title": title,
+            "display_title": display_title,
+            "source_url": source_url,
+            "format": fmt,
+            "stage": stage,
+            "status": status,
+            "message": message,
+            "percent": clamped_percent,
+            "current_page": int(current_page),
+            "total_pages": int(total_pages),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if extra:
+            entry.update(extra)
+
+        data[cache_key] = entry
+
+        # Keep recent entries bounded so magazin-progress.json stays compact
+        if len(data) > 50:
+            sorted_keys = sorted(
+                data.keys(),
+                key=lambda k: str(data[k].get("updated_at", "")),
+                reverse=True,
+            )[:50]
+            data = {k: data[k] for k in sorted_keys}
+
+        progress_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = progress_path.with_suffix(progress_path.suffix + ".tmp")
+        tmp_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp_path, progress_path)
+    except Exception as exc:
+        print(f"Warning: could not update {progress_path}: {exc}", flush=True)
+
+
 def download_file(url: str, dest_path: Path, timeout: int = 180) -> bytes:
     req = urllib.request.Request(
         url,
@@ -89,7 +155,7 @@ def download_file(url: str, dest_path: Path, timeout: int = 180) -> bytes:
     return first_chunk
 
 
-def render_pdf_to_pages(pdf_path: Path, out_dir: Path, pdf_name: str) -> int:
+def render_pdf_to_pages(pdf_path: Path, out_dir: Path, pdf_name: str, on_page=None) -> int:
     if not shutil.which("pdfinfo") or not shutil.which("pdftoppm"):
         raise RuntimeError("Missing pdfinfo or pdftoppm (install poppler-utils in workflow).")
 
@@ -119,11 +185,13 @@ def render_pdf_to_pages(pdf_path: Path, out_dir: Path, pdf_name: str) -> int:
             ],
             check=True,
         )
+        if on_page:
+            on_page(page_num, page_count)
 
     return page_count
 
 
-def extract_cbz_to_pages(cbz_path: Path, out_dir: Path, pdf_name: str) -> int:
+def extract_cbz_to_pages(cbz_path: Path, out_dir: Path, pdf_name: str, on_page=None) -> int:
     if not zipfile.is_zipfile(cbz_path):
         raise RuntimeError("Downloaded CBZ file is not a valid ZIP archive.")
 
@@ -151,6 +219,7 @@ def extract_cbz_to_pages(cbz_path: Path, out_dir: Path, pdf_name: str) -> int:
         if not image_files:
             raise RuntimeError("No image pages found inside CBZ archive.")
 
+        total = len(image_files)
         # Original flipbook script loads `${title}_page_${pageNum}.png`, so output PNGs
         for idx, src_img in enumerate(image_files, start=1):
             dest_png = out_dir / f"{pdf_name}_page_{idx}.png"
@@ -160,8 +229,10 @@ def extract_cbz_to_pages(cbz_path: Path, out_dir: Path, pdf_name: str) -> int:
                 subprocess.run(["convert", str(src_img), str(dest_png)], check=True)
             else:
                 shutil.copyfile(src_img, dest_png)
+            if on_page:
+                on_page(idx, total)
 
-        return len(image_files)
+        return total
 
 
 def create_square_favicon(first_page_png: Path, favs_dir: Path, cache_key: str, size: int = 512) -> str | None:
@@ -299,6 +370,7 @@ def create_meta_og_image(
     except Exception as exc:
         print(f"OG meta image generation skipped ({exc})", flush=True)
         return None
+
 
 def generate_flipbook_html(
     title: str,
@@ -1080,6 +1152,9 @@ def main() -> int:
     parser.add_argument("--domain", default=os.environ.get("DOMAIN_NAME", ""), help="Optional domain for OG tags")
     parser.add_argument("--favs-dir", default="flipbookfavs", help="Directory to save square favicon & OG meta images")
     parser.add_argument("--catalog", default="magazines.json", help="Path to catalog JSON file")
+    parser.add_argument("--progress", default="magazin-progress.json", help="Path to live progress JSON file")
+    parser.add_argument("--progress-interval-pages", type=int, default=10, help="Update progress every N pages")
+    parser.add_argument("--progress-interval-sec", type=float, default=10.0, help="Minimum seconds between page progress writes")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="owner/repo for GitHub Releases")
     parser.add_argument("--skip-release", action="store_true", help="Build ZIP locally without calling gh release")
     parser.add_argument("--keep-dir", default="", help="Optional output folder to copy extracted flipbook files into")
@@ -1094,90 +1169,228 @@ def main() -> int:
     slug = make_slug(pdf_name)
     cache_key = hashlib.md5(source_url.encode("utf-8")).hexdigest()
     favs_dir = Path(args.favs_dir)
+    progress_path = Path(args.progress) if args.progress else None
+    requested_fmt = (args.format or "auto").strip().lower()
 
-    with tempfile.TemporaryDirectory() as tmp_root_str:
-        tmp_root = Path(tmp_root_str)
-        download_path = tmp_root / "input_archive"
-        flipbook_dir = tmp_root / f"flipbook_{cache_key}"
-        flipbook_dir.mkdir(parents=True, exist_ok=True)
-
-        print(f"Downloading source: {source_url}", flush=True)
-        magic = download_file(source_url, download_path)
-        fmt = detect_format(source_url, args.format, magic)
-        print(f"Detected format: {fmt.upper()}", flush=True)
-
-        if fmt == "pdf":
-            page_count = render_pdf_to_pages(download_path, flipbook_dir, pdf_name)
-        else:
-            page_count = extract_cbz_to_pages(download_path, flipbook_dir, pdf_name)
-
-        print(f"Rendered/extracted {page_count} page(s)", flush=True)
-
-        first_page_png = flipbook_dir / f"{pdf_name}_page_1.png"
-        favicon_rel = create_square_favicon(first_page_png, favs_dir, cache_key, size=512)
-        og_rel = create_meta_og_image(first_page_png, favs_dir, cache_key, display_title, page_count)
-
-        repo_prefix = f"https://raw.githubusercontent.com/{args.repo}/refs/heads/main" if args.repo else ""
-        cover_url = f"{repo_prefix}/{favicon_rel}" if (repo_prefix and favicon_rel) else DEFAULT_PLACEHOLDER_COVER
-        og_image_url = f"{repo_prefix}/{og_rel}" if (repo_prefix and og_rel) else cover_url
-
-        html_content = generate_flipbook_html(
+    def record_progress(
+        stage: str,
+        status: str,
+        message: str,
+        percent: int,
+        current_page: int = 0,
+        total_pages: int = 0,
+        fmt_val: str | None = None,
+        extra: dict | None = None,
+    ) -> None:
+        write_progress(
+            progress_path,
+            cache_key,
             title=pdf_name,
-            page_count=page_count,
-            thumbnail_url=cover_url,
-            og_image_url=og_image_url,
-            cache_key=cache_key,
-            domain=args.domain.strip(),
+            display_title=display_title,
+            source_url=source_url,
+            fmt=fmt_val or requested_fmt,
+            stage=stage,
+            status=status,
+            message=message,
+            percent=percent,
+            current_page=current_page,
+            total_pages=total_pages,
+            extra=extra,
         )
-        (flipbook_dir / f"{pdf_name}_flipbook.html").write_text(html_content, encoding="utf-8")
-        (flipbook_dir / "index.html").write_text(html_content, encoding="utf-8")
 
-        if args.keep_dir:
-            target_keep = Path(args.keep_dir)
-            if target_keep.exists():
-                shutil.rmtree(target_keep)
-            shutil.copytree(flipbook_dir, target_keep)
+    record_progress(
+        stage="starting",
+        status="in_progress",
+        message="Starting flipbook job...",
+        percent=2,
+    )
 
-        zip_filename = f"flipbook_{cache_key}.zip"
-        zip_path = tmp_root / zip_filename
-        create_zip_archive(flipbook_dir, zip_path)
-        print(f"Packaged ZIP: {zip_path.name} ({zip_path.stat().st_size} bytes)", flush=True)
+    try:
+        with tempfile.TemporaryDirectory() as tmp_root_str:
+            tmp_root = Path(tmp_root_str)
+            download_path = tmp_root / "input_archive"
+            flipbook_dir = tmp_root / f"flipbook_{cache_key}"
+            flipbook_dir.mkdir(parents=True, exist_ok=True)
 
-        tag = f"flipbook-{slug}-{cache_key[:10]}"
-        if args.skip_release:
-            zip_url = f"https://github.com/{args.repo or 'owner/repo'}/releases/download/{tag}/{zip_filename}"
-        else:
-            if not args.repo:
-                raise RuntimeError("--repo or GITHUB_REPOSITORY is required for GitHub Release upload.")
-            zip_url = upload_release_asset(
-                repo=args.repo,
-                tag=tag,
-                release_title=f"{display_title} ({page_count}p)",
-                notes=f"Format: {fmt.upper()}\nSource URL: {source_url}",
-                zip_path=zip_path,
+            print(f"Downloading source: {source_url}", flush=True)
+            record_progress(
+                stage="downloading",
+                status="in_progress",
+                message="Downloading source archive...",
+                percent=5,
+            )
+            magic = download_file(source_url, download_path)
+            fmt = detect_format(source_url, args.format, magic)
+            print(f"Detected format: {fmt.upper()}", flush=True)
+
+            last_progress_write = 0.0
+            page_step = max(1, args.progress_interval_pages)
+            sec_step = max(1.0, args.progress_interval_sec)
+
+            def handle_page_progress(page_num: int, total: int) -> None:
+                nonlocal last_progress_write
+                now = time.monotonic()
+                is_milestone = (
+                    page_num == 1
+                    or page_num == total
+                    or (page_num % page_step == 0)
+                    or ((now - last_progress_write) >= sec_step)
+                )
+                if not is_milestone:
+                    return
+                last_progress_write = now
+                # Rendering/extraction spans 12% -> 72%
+                pct = 12 + int(((page_num / max(1, total)) * 60))
+                verb = "Rendering" if fmt == "pdf" else "Extracting"
+                record_progress(
+                    stage="rendering",
+                    status="in_progress",
+                    message=f"{verb} page {page_num} of {total}",
+                    percent=pct,
+                    current_page=page_num,
+                    total_pages=total,
+                    fmt_val=fmt,
+                )
+
+            if fmt == "pdf":
+                page_count = render_pdf_to_pages(download_path, flipbook_dir, pdf_name, on_page=handle_page_progress)
+            else:
+                page_count = extract_cbz_to_pages(download_path, flipbook_dir, pdf_name, on_page=handle_page_progress)
+
+            print(f"Rendered/extracted {page_count} page(s)", flush=True)
+            record_progress(
+                stage="assets",
+                status="in_progress",
+                message=f"Generating favicon, OG image, and HTML for {page_count} pages...",
+                percent=75,
+                current_page=page_count,
+                total_pages=page_count,
+                fmt_val=fmt,
             )
 
-        now_dt = datetime.now(timezone.utc)
-        entry = {
-            "id": cache_key,
-            "title": pdf_name,
-            "format": fmt,
-            "page_count": page_count,
-            "created_at": now_dt.isoformat(),
-            "timestamp": int(now_dt.timestamp()),
-            "html_url": f"flipbooks/{slug}/{pdf_name}_flipbook.html",
-            "zip_url": zip_url,
-            "cover_url": cover_url,
-            "og_image_url": og_image_url,
-            "release_tag": tag,
-            "source": "url",
-            "source_url": source_url,
-            "original_name": display_title,
-            "display_title": display_title,
-        }
+            first_page_png = flipbook_dir / f"{pdf_name}_page_1.png"
+            favicon_rel = create_square_favicon(first_page_png, favs_dir, cache_key, size=512)
+            og_rel = create_meta_og_image(first_page_png, favs_dir, cache_key, display_title, page_count)
 
-        update_catalog_json(Path(args.catalog), entry)
-        print(f"Updated {args.catalog} with ID {cache_key} ({zip_url})", flush=True)
+            repo_prefix = f"https://raw.githubusercontent.com/{args.repo}/refs/heads/main" if args.repo else ""
+            cover_url = f"{repo_prefix}/{favicon_rel}" if (repo_prefix and favicon_rel) else DEFAULT_PLACEHOLDER_COVER
+            og_image_url = f"{repo_prefix}/{og_rel}" if (repo_prefix and og_rel) else cover_url
+
+            html_content = generate_flipbook_html(
+                title=pdf_name,
+                page_count=page_count,
+                thumbnail_url=cover_url,
+                og_image_url=og_image_url,
+                cache_key=cache_key,
+                domain=args.domain.strip(),
+            )
+            (flipbook_dir / f"{pdf_name}_flipbook.html").write_text(html_content, encoding="utf-8")
+            (flipbook_dir / "index.html").write_text(html_content, encoding="utf-8")
+
+            if args.keep_dir:
+                target_keep = Path(args.keep_dir)
+                if target_keep.exists():
+                    shutil.rmtree(target_keep)
+                shutil.copytree(flipbook_dir, target_keep)
+
+            record_progress(
+                stage="packaging",
+                status="in_progress",
+                message="Packaging flipbook ZIP archive...",
+                percent=82,
+                current_page=page_count,
+                total_pages=page_count,
+                fmt_val=fmt,
+            )
+
+            zip_filename = f"flipbook_{cache_key}.zip"
+            zip_path = tmp_root / zip_filename
+            create_zip_archive(flipbook_dir, zip_path)
+            zip_bytes = zip_path.stat().st_size
+            zip_mb = round(zip_bytes / (1024 * 1024), 2)
+            print(f"Packaged ZIP: {zip_path.name} ({zip_bytes} bytes / {zip_mb} MB)", flush=True)
+
+            tag = f"flipbook-{slug}-{cache_key[:10]}"
+            if args.skip_release:
+                zip_url = f"https://github.com/{args.repo or 'owner/repo'}/releases/download/{tag}/{zip_filename}"
+            else:
+                if not args.repo:
+                    raise RuntimeError("--repo or GITHUB_REPOSITORY is required for GitHub Release upload.")
+                record_progress(
+                    stage="uploading",
+                    status="in_progress",
+                    message=f"Uploading {zip_filename} ({zip_mb} MB) to GitHub Release...",
+                    percent=88,
+                    current_page=page_count,
+                    total_pages=page_count,
+                    fmt_val=fmt,
+                    extra={"zip_size_mb": zip_mb, "release_tag": tag},
+                )
+                zip_url = upload_release_asset(
+                    repo=args.repo,
+                    tag=tag,
+                    release_title=f"{display_title} ({page_count}p)",
+                    notes=f"Format: {fmt.upper()}\nSource URL: {source_url}",
+                    zip_path=zip_path,
+                )
+
+            record_progress(
+                stage="catalog",
+                status="in_progress",
+                message="Updating magazines.json catalog...",
+                percent=96,
+                current_page=page_count,
+                total_pages=page_count,
+                fmt_val=fmt,
+                extra={"zip_size_mb": zip_mb, "release_tag": tag, "zip_url": zip_url},
+            )
+
+            now_dt = datetime.now(timezone.utc)
+            entry = {
+                "id": cache_key,
+                "title": pdf_name,
+                "format": fmt,
+                "page_count": page_count,
+                "created_at": now_dt.isoformat(),
+                "timestamp": int(now_dt.timestamp()),
+                "html_url": f"flipbooks/{slug}/{pdf_name}_flipbook.html",
+                "zip_url": zip_url,
+                "cover_url": cover_url,
+                "og_image_url": og_image_url,
+                "release_tag": tag,
+                "source": "url",
+                "source_url": source_url,
+                "original_name": display_title,
+                "display_title": display_title,
+            }
+
+            update_catalog_json(Path(args.catalog), entry)
+            print(f"Updated {args.catalog} with ID {cache_key} ({zip_url})", flush=True)
+
+            record_progress(
+                stage="completed",
+                status="completed",
+                message=f"Completed {page_count} pages ({zip_mb} MB ZIP)",
+                percent=100,
+                current_page=page_count,
+                total_pages=page_count,
+                fmt_val=fmt,
+                extra={
+                    "zip_size_mb": zip_mb,
+                    "release_tag": tag,
+                    "zip_url": zip_url,
+                    "cover_url": cover_url,
+                    "og_image_url": og_image_url,
+                },
+            )
+    except Exception as exc:
+        record_progress(
+            stage="error",
+            status="failed",
+            message=str(exc),
+            percent=100,
+        )
+        raise
 
     return 0
 
