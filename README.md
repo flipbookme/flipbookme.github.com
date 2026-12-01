@@ -2,6 +2,22 @@
 
 Creates HTML flipbook from PDF - really cool
 
+```
+https://github.com/igiteam/pdftoflipbook/
+index.html
+upload.html
+convert_flipbook.py
+netlify/functions/dispatch-flipbook.js
+.github/workflows/convert-pdf.yml
+flipbookfavs/*.png
+
+https://github.com/igiteam/pdftoflipbook/releases
+*_flipbook.zip
+
+https://flipbook.macosxjs.com
+https://flipbook.macosxjs.com/upload
+```
+
 ## Screenshots
 
 ![Example Output](https://raw.githubusercontent.com/igiteam/pdftoflipbook/refs/heads/main/pdf-to-flipbook-example.gif)
