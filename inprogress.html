@@ -709,10 +709,15 @@
                 let status = live.status || base.status || 'in_progress';
                 let percent = Number(live.percent ?? base.percent ?? 10);
                 let message = live.message || base.message || 'Queued — waiting for progress update';
+                let currentPage = Number(live.current_page || 0);
+                let totalPages = Number(live.total_pages || (cat && cat.page_count) || 0);
+
                 if (cat && status !== 'failed') {
                     status = 'completed';
                     percent = 100;
-                    message = live.message || `Completed (${cat.page_count || '?'} pages)`;
+                    if (!totalPages && cat.page_count) totalPages = Number(cat.page_count);
+                    if (totalPages > 0 && currentPage < totalPages) currentPage = totalPages;
+                    message = live.message || `Completed (${totalPages || '?'} pages)`;
                 }
 
                 merged.push({
@@ -723,11 +728,11 @@
                     status,
                     percent: Math.max(0, Math.min(100, percent)),
                     message,
-                    current_page: live.current_page || 0,
-                    total_pages: live.total_pages || (cat && cat.page_count) || 0,
+                    current_page: currentPage,
+                    total_pages: totalPages,
                     updated_at: live.updated_at || (cat && cat.created_at) || base.updated_at || '',
                     started_at: base.started_at || 0,
-                    html_url: (cat && cat.html_url) || '',
+                    html_url: (cat && (cat.html_url || cat.viewer_url)) || '',
                     zip_url: (cat && cat.zip_url) || live.zip_url || ''
                 });
             }
