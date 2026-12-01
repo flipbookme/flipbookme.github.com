@@ -5,12 +5,14 @@
     "display_title": "Computer Shopper August 1999",
     "source_url": "https://archive.org/download/Computer-Shopper-August-1999/Computer%20Shopper%20August%201999.pdf",
     "format": "pdf",
-    "stage": "packaging",
+    "stage": "uploading",
     "status": "in_progress",
-    "message": "Packaging flipbook ZIP archive...",
-    "percent": 82,
+    "message": "Uploading flipbook_3168cf6d363b07ae1fd4e3f01150a4ae.zip (1173.74 MB) to GitHub Release...",
+    "percent": 88,
     "current_page": 418,
     "total_pages": 418,
-    "updated_at": "2026-12-01T12:40:13.349778+00:00"
+    "updated_at": "2026-12-01T12:40:46.612626+00:00",
+    "zip_size_mb": 1173.74,
+    "release_tag": "flipbook-computer-shopper-august-1999-3168cf6d36"
   }
 }
